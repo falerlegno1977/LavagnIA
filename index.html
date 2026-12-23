@@ -1175,17 +1175,30 @@ async function pushToRemoteUrl(silent) {
 }
 
 
-     async function pullFromRemoteUrl() {
-  const url = (syncSettings.syncUrl || '').trim();
-  if (!url) {
+async function pullFromRemoteUrl() {
+  const rawUrl = (syncSettings.syncUrl || '').trim();
+  if (!rawUrl) {
     showToast('Specifica prima un URL remoto nelle impostazioni');
     return;
   }
 
+  let fetchUrl = rawUrl;
   try {
-    const res = await fetch(url, {
+    const u = new URL(rawUrl);
+    u.searchParams.set('_ts', String(Date.now()));
+    fetchUrl = u.toString();
+  } catch (_) {
+    fetchUrl = rawUrl + (rawUrl.includes('?') ? '&' : '?') + '_ts=' + Date.now();
+  }
+
+  const nowStr = () =>
+    new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  try {
+    const res = await fetch(fetchUrl, {
       method: 'GET',
-      cache: 'no-store'
+      cache: 'no-store',
+      redirect: 'follow'
     });
 
     if (!res.ok) {
@@ -1197,8 +1210,8 @@ async function pushToRemoteUrl(silent) {
     try {
       data = JSON.parse(rawText);
     } catch (_) {
-      const snippet = rawText.slice(0, 120).replace(/\s+/g, ' ').trim();
-      throw new Error('Risposta non JSON (possibile login o errore HTML): ' + snippet);
+      const snippet = rawText.slice(0, 140).replace(/\s+/g, ' ').trim();
+      throw new Error('Risposta non JSON (verifica "Chi ha accesso: Chiunque" su Apps Script): ' + snippet);
     }
 
     if (data && data.status === 'error') {
@@ -1213,19 +1226,14 @@ async function pushToRemoteUrl(silent) {
       await saveAllChannels({ silent: true, skipRemotePush: true });
       renderAll();
 
-      const nowStr = new Date().toLocaleTimeString('it-IT', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit'
-      });
-      if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Pull OK alle ' + nowStr;
+      if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Pull OK alle ' + nowStr();
       showToast('Dati caricati da URL remoto (Pull GET)');
     } else {
-      showToast('Formato JSON remoto non valido');
+      throw new Error('Formato JSON remoto non valido (mancano screens/notes)');
     }
   } catch (err) {
     const msg = (err && err.message) ? err.message : String(err);
-    if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Errore Pull: ' + msg;
+    if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Errore Pull (' + nowStr() + '): ' + msg;
     showToast('Errore Pull URL: ' + msg);
   }
 }
