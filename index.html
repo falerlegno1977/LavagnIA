@@ -1139,60 +1139,37 @@
         }
       }
 
-     async function pushToRemoteUrl(silent) {
+ 
+async function pushToRemoteUrl(silent) {
   const url = (syncSettings.syncUrl || '').trim();
   if (!url) {
     if (!silent) showToast('Specifica prima un URL remoto nelle impostazioni');
     return false;
   }
 
-  const bodyString = JSON.stringify(buildExportPayload());
-  const headers = { 'Content-Type': 'text/plain;charset=utf-8' };
+  const payload = buildExportPayload();
   if (syncSettings.syncAuthHeader && syncSettings.syncAuthHeader.trim()) {
-    headers['Authorization'] = syncSettings.syncAuthHeader.trim();
+    payload.auth = syncSettings.syncAuthHeader.trim();
   }
+  const bodyString = JSON.stringify(payload);
 
   const nowStr = () =>
     new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   try {
-    // 1. Invio standard con text/plain (evita il preflight CORS OPTIONS su Google Apps Script)
-    const res = await fetch(url, {
+    await fetch(url, {
       method: 'POST',
-      headers: headers,
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: bodyString
     });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-
-    if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Push OK alle ' + nowStr();
-    if (!silent) showToast('Sincronizzazione Push (POST) completata');
+    if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Push inviato alle ' + nowStr() + ' (verifica con Pull)';
+    if (!silent) showToast('Push inviato: verifica con Pull o su Drive');
     return true;
   } catch (err) {
-    // 2. Fallback automatico no-cors in caso di NetworkError / blocco CORS da file://
-    const isNetworkOrCors =
-      err instanceof TypeError ||
-      /NetworkError|Failed to fetch|Load failed|CORS/i.test(String(err && err.message));
-
-    if (isNetworkOrCors) {
-      try {
-        await fetch(url, {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: bodyString
-        });
-        if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Push inviato (no-cors) alle ' + nowStr() + ' - verifica con Pull';
-        if (!silent) showToast('Push inviato (no-cors): verifica con Pull o su Drive');
-        return true;
-      } catch (err2) {
-        if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Errore Push: ' + err2.message;
-        if (!silent) showToast('Errore Push URL: ' + err2.message);
-        return false;
-      }
-    }
-
-    if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Errore Push: ' + err.message;
-    if (!silent) showToast('Errore Push URL: ' + err.message);
+    const msg = (err && err.message) ? err.message : String(err);
+    if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Errore Push: ' + msg;
+    if (!silent) showToast('Errore Push URL: ' + msg);
     return false;
   }
 }
