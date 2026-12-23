@@ -1,0 +1,2679 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lavagna Post-It Pro — v2.6.0-dev</title>
+  <!-- Font Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+
+    /* Sfondo puntinato lavagna */
+    .board-canvas {
+      background-color: #f8fafc;
+      background-image: radial-gradient(#cbd5e1 1.3px, transparent 1.3px);
+      background-size: 22px 22px;
+    }
+
+    /* Carta Post-It */
+    .postit-card {
+      transition: box-shadow 0.18s ease, transform 0.14s ease, opacity 0.2s ease;
+      touch-action: none;
+    }
+
+    .postit-card:hover {
+      box-shadow: 0 18px 34px -6px rgba(15, 23, 42, 0.18), 0 6px 14px -4px rgba(15, 23, 42, 0.08);
+    }
+
+    .postit-card.dragging {
+      transition: none;
+      box-shadow: 0 28px 48px -8px rgba(15, 23, 42, 0.28), 0 12px 20px -6px rgba(15, 23, 42, 0.14);
+      cursor: grabbing !important;
+    }
+
+    .note-textarea {
+      resize: none;
+    }
+
+    @keyframes pulseHighlight {
+      0%, 100% {
+        transform: scale(1);
+        box-shadow: 0 0 0 0 rgba(59, 130, 246, 0);
+      }
+      40% {
+        transform: scale(1.035);
+        box-shadow: 0 0 0 6px rgba(59, 130, 246, 0.45), 0 22px 38px -8px rgba(15, 23, 42, 0.25);
+      }
+    }
+
+    .highlight-note {
+      animation: pulseHighlight 0.95s ease-out;
+    }
+
+    @keyframes popIn {
+      0% {
+        opacity: 0;
+        transform: scale(0.95);
+      }
+      100% {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    .animate-pop-in {
+      animation: popIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    .thin-scrollbar::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    .thin-scrollbar::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .thin-scrollbar::-webkit-scrollbar-thumb {
+      background-color: #cbd5e1;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 flex flex-col w-screen h-screen overflow-hidden select-none">
+
+  <!-- BARRA SUPERIORE (HEADER) -->
+  <header class="z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 shadow-2xs shrink-0">
+    <!-- Sinistra: Toggle sidebar, Logo, Titolo, Badge Versione sempre visibile, Badge Schermata -->
+    <div class="flex items-center gap-2 flex-wrap">
+      <button
+        id="toggle-sidebar-btn"
+        type="button"
+        title="Mostra/Nascondi barra laterale"
+        class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 transition cursor-pointer"
+      >
+        <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25H12" />
+        </svg>
+      </button>
+
+      <div class="w-8 h-8 rounded-xl bg-amber-300 border border-amber-400/80 shadow-2xs flex items-center justify-center text-slate-900 font-extrabold text-base shrink-0">
+        ✎
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
+        <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-slate-900">
+          Lavagna Post-It Pro
+        </h1>
+        <!-- Versione sviluppo sempre visibile -->
+        <span
+          id="dev-version-header"
+          title="Versione di sviluppo attiva"
+          class="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] sm:text-[11px] font-mono font-bold rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200"
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse"></span>
+          v2.6.0-dev • Build 2026.12.11
+        </span>
+        <span id="active-screen-badge" class="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-amber-100 text-amber-900 border border-amber-300/80">
+          Tutti
+        </span>
+      </div>
+    </div>
+
+    <!-- Destra: Selettore Vista, Sigla Autore, Salvataggio + Autosave, Impostazioni & Sync, Scarica App, Nuovo Post-It, Fullscreen -->
+    <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+      <!-- Selettore Vista Lavagna / Tabella -->
+      <div class="inline-flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200" role="group" aria-label="Modalità vista">
+        <button
+          id="view-board-btn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-white text-slate-900 shadow-2xs"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />
+          </svg>
+          <span>Lavagna</span>
+        </button>
+        <button
+          id="view-table-btn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-600 hover:text-slate-900"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3.375 19.5h17.25m-17.25 0a1.125 1.125 0 01-1.125-1.125M3.375 19.5h7.5c.621 0 1.125-.504 1.125-1.125m-9.75 0V5.625m0 12.75v-1.5c0-.621.504-1.125 1.125-1.125m18.375 2.625V5.625m0 12.75c0 .621-.504 1.125-1.125 1.125m1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125m0 3.75h-7.5A1.125 1.125 0 0112 18.375m9.75-12.75c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125m19.5 0v1.5c0 .621-.504 1.125-1.125 1.125M2.25 5.625v1.5c0 .621.504 1.125 1.125 1.125m0 0h17.25" />
+          </svg>
+          <span>Tabella</span>
+        </button>
+      </div>
+
+      <!-- Sigla Autore con salvataggio predefinito -->
+      <div class="hidden xl:flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl px-2 py-1" title="Sigla autore predefinita per i nuovi post-it">
+        <span class="text-[11px] font-semibold text-slate-500">Autore:</span>
+        <input
+          id="default-author-input"
+          type="text"
+          maxlength="6"
+          placeholder="MR"
+          class="w-11 px-1 py-0.5 text-xs font-bold uppercase text-center rounded-md border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-slate-900 select-text"
+        />
+        <button
+          id="save-default-author-btn"
+          type="button"
+          title="Salva questa sigla autore come predefinita"
+          class="px-2 py-0.5 rounded-md bg-slate-200 hover:bg-slate-300 text-slate-800 text-[11px] font-semibold transition cursor-pointer"
+        >
+          Predef.
+        </button>
+      </div>
+
+      <!-- Salvataggio esplicito + Indicatore Autosave -->
+      <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1">
+        <div class="hidden md:flex items-center gap-1.5 px-2 text-xs font-medium">
+          <span id="save-status-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span id="save-status-text" class="text-emerald-700 font-medium">Salvato</span>
+        </div>
+
+        <button
+          id="autosave-pill-btn"
+          type="button"
+          title="Stato Autosave (clicca per aprire Impostazioni & Sync)"
+          class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+        >
+          <span id="autosave-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+          <span id="autosave-status-label">Auto: 15s</span>
+        </button>
+
+        <button
+          id="explicit-save-btn"
+          type="button"
+          title="Salva subito su tutti i canali configurati (Ctrl+S)"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold shadow-2xs transition cursor-pointer"
+        >
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V7l-4-4z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 21v-8H7v8M7 3v5h8" />
+          </svg>
+          <span>Salva</span>
+        </button>
+      </div>
+
+      <!-- Pulsante Impostazioni & Sync (Pacchetto 3) -->
+      <button
+        id="open-settings-btn"
+        type="button"
+        title="Configura Autosave, file JSON locale e sincronizzazione URL"
+        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-semibold transition cursor-pointer"
+      >
+        <svg class="w-3.5 h-3.5 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+        <span class="hidden sm:inline">Impostazioni & Sync</span>
+      </button>
+
+      <!-- Pulsante Scarica App (.html) -->
+      <button
+        id="download-app-btn"
+        type="button"
+        title="Scarica questa applicazione come file HTML completo sul tuo computer"
+        class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold transition cursor-pointer"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+        </svg>
+        <span>Scarica App</span>
+      </button>
+
+      <!-- Pulsante Nuovo Post-It -->
+      <button
+        id="add-note-btn"
+        type="button"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-2xs transition cursor-pointer"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+        </svg>
+        <span>Nuovo Post-it</span>
+      </button>
+
+      <!-- Pulsante Fullscreen -->
+      <button
+        id="fullscreen-btn"
+        type="button"
+        title="Attiva/Disattiva schermo intero"
+        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-medium transition cursor-pointer"
+      >
+        <svg id="fullscreen-icon-enter" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+        </svg>
+        <svg id="fullscreen-icon-exit" class="w-4 h-4 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
+        </svg>
+        <span class="hidden 2xl:inline" id="fullscreen-label">Tutto schermo</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- CORPO PRINCIPALE: SIDEBAR SINISTRA + AREA CONTENUTO -->
+  <div class="flex flex-1 w-full h-full overflow-hidden relative">
+
+    <!-- BARRA LATERALE SINISTRA -->
+    <aside
+      id="left-sidebar"
+      class="z-30 w-72 sm:w-80 bg-white border-r border-slate-200 flex flex-col h-full shrink-0 transition-all duration-200 overflow-hidden"
+    >
+      <!-- SEZIONE SUPERIORE: SCHERMATE (inclusa "Tutti") -->
+      <div class="p-3.5 border-b border-slate-200 flex flex-col max-h-[40%]">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Schermate
+          </span>
+          <button
+            id="new-screen-btn"
+            type="button"
+            class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+            </svg>
+            <span>Nuova</span>
+          </button>
+        </div>
+
+        <!-- Form creazione schermata -->
+        <form id="new-screen-form" class="hidden mb-2 flex items-center gap-1.5">
+          <input
+            id="new-screen-input"
+            type="text"
+            maxlength="28"
+            placeholder="Nome schermata..."
+            class="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:border-slate-900 bg-slate-50 select-text"
+          />
+          <button type="submit" class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer">
+            Crea
+          </button>
+          <button id="cancel-new-screen-btn" type="button" class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs hover:bg-slate-200 cursor-pointer">
+            ✕
+          </button>
+        </form>
+
+        <!-- Elenco schermate -->
+        <ul id="screens-list" class="space-y-1 overflow-y-auto thin-scrollbar pr-0.5"></ul>
+
+        <!-- Controllo Archivio -->
+        <div class="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between">
+          <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer">
+            <input id="show-archived-checkbox" type="checkbox" class="rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer" />
+            <span>Mostra archiviate</span>
+          </label>
+          <span id="archived-count-badge" class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+            0 arch.
+          </span>
+        </div>
+      </div>
+
+      <!-- SEZIONE INFERIORE: ELENCO NOTE -->
+      <div class="flex-1 flex flex-col min-h-0 p-3.5 bg-slate-50/70">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Elenco Note
+          </span>
+          <span id="sidebar-notes-count" class="text-[11px] font-semibold text-slate-600 bg-slate-200/80 px-2 py-0.5 rounded-full">
+            0
+          </span>
+        </div>
+
+        <!-- Filtri sidebar -->
+        <div class="space-y-1.5 mb-2.5">
+          <input
+            id="sidebar-search-input"
+            type="text"
+            placeholder="Cerca oggetto, testo o autore..."
+            class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-slate-400 text-slate-700 select-text"
+          />
+          <div class="grid grid-cols-2 gap-1.5">
+            <select id="sidebar-tag-filter" class="w-full px-2 py-1 text-[11px] rounded-lg border border-slate-200 bg-white text-slate-700 focus:outline-none">
+              <option value="">Tutti i tag</option>
+            </select>
+            <select id="sidebar-status-filter" class="w-full px-2 py-1 text-[11px] rounded-lg border border-slate-200 bg-white text-slate-700 focus:outline-none">
+              <option value="">Tutti gli stati</option>
+              <option value="normale">Normale</option>
+              <option value="urgente">Urgente</option>
+              <option value="completato">Completato</option>
+              <option value="scaduto">Scaduto</option>
+              <option value="annullato">Annullato</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Lista note -->
+        <div id="sidebar-notes-list" class="flex-1 overflow-y-auto thin-scrollbar space-y-2 pr-0.5"></div>
+      </div>
+
+      <!-- Footer sidebar con versione e stato file JSON -->
+      <div class="px-3.5 py-2 bg-slate-100 border-t border-slate-200 flex items-center justify-between text-[10px] font-mono text-slate-500 shrink-0">
+        <span id="sidebar-storage-mode" class="truncate max-w-[160px]" title="Modalità persistenza attiva">JSON + LocalStorage</span>
+        <span class="font-bold text-indigo-700">v2.6.0-dev</span>
+      </div>
+    </aside>
+
+    <!-- AREA CONTENUTO PRINCIPALE -->
+    <div class="flex-1 h-full overflow-hidden relative flex flex-col">
+
+      <!-- 1. VISTA LAVAGNA -->
+      <main id="board" class="board-canvas relative flex-1 h-full overflow-hidden cursor-crosshair">
+        <!-- Stato vuoto -->
+        <div id="empty-state" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6">
+          <div class="bg-white/95 border border-slate-200 rounded-2xl px-6 py-5 shadow-2xs max-w-md">
+            <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto mb-3 text-xl font-bold">
+              +
+            </div>
+            <h2 class="text-sm sm:text-base font-semibold text-slate-800">Nessun post-it visibile in questa schermata</h2>
+            <p class="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
+              Clicca su <strong class="text-slate-700">Nuovo Post-it</strong> in alto oppure fai <strong class="text-slate-700">doppio clic</strong> sulla lavagna per appiccicare una nota.
+            </p>
+          </div>
+        </div>
+
+        <!-- Contenitore Post-It -->
+        <div id="notes-layer" class="relative w-full h-full"></div>
+      </main>
+
+      <!-- 2. VISTA TABELLARE -->
+      <section id="table-view" class="hidden flex-1 h-full flex-col bg-slate-50 overflow-hidden">
+        <!-- Barra filtri e ordinamento tabella -->
+        <div class="bg-white border-b border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              id="table-search-input"
+              type="text"
+              placeholder="Cerca in tabella..."
+              class="w-44 sm:w-56 px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-slate-400 select-text"
+            />
+            <select id="table-tag-filter" class="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none">
+              <option value="">Tutti i tag</option>
+            </select>
+            <select id="table-status-filter" class="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none">
+              <option value="">Tutti gli stati</option>
+              <option value="normale">Normale</option>
+              <option value="urgente">Urgente</option>
+              <option value="completato">Completato</option>
+              <option value="scaduto">Scaduto</option>
+              <option value="annullato">Annullato</option>
+            </select>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-xs font-semibold text-slate-500 mr-1">Ordina per:</span>
+            <button id="sort-created-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer bg-slate-900 text-white border-slate-900">
+              <span>Immissione</span>
+              <span id="sort-created-dir">↓</span>
+            </button>
+            <button id="sort-due-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer bg-white text-slate-700 border-slate-200 hover:bg-slate-100">
+              <span>Scadenza</span>
+              <span id="sort-due-dir">↕</span>
+            </button>
+            <button id="sort-completed-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer bg-white text-slate-700 border-slate-200 hover:bg-slate-100">
+              <span>Completato il</span>
+              <span id="sort-completed-dir">↕</span>
+            </button>
+            <button id="sort-status-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer bg-white text-slate-700 border-slate-200 hover:bg-slate-100">
+              <span>Stato</span>
+              <span id="sort-status-dir">↕</span>
+            </button>
+            <button id="sort-screen-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer bg-white text-slate-700 border-slate-200 hover:bg-slate-100">
+              <span>Schermata</span>
+              <span id="sort-screen-dir">↕</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tabella -->
+        <div class="flex-1 overflow-auto thin-scrollbar p-4">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="bg-slate-100/90 border-b border-slate-200 text-slate-600 uppercase text-[11px] tracking-wider">
+                    <th id="th-sort-status" class="py-3 px-3 font-bold cursor-pointer hover:text-slate-900">Stato</th>
+                    <th id="th-sort-screen" class="py-3 px-3 font-bold cursor-pointer hover:text-slate-900">Schermata</th>
+                    <th class="py-3 px-3 font-bold">Oggetto / Testo</th>
+                    <th class="py-3 px-3 font-bold">Autore</th>
+                    <th class="py-3 px-3 font-bold">Tag</th>
+                    <th id="th-sort-created" class="py-3 px-3 font-bold cursor-pointer hover:text-slate-900">Immissione</th>
+                    <th id="th-sort-due" class="py-3 px-3 font-bold cursor-pointer hover:text-slate-900">Scadenza</th>
+                    <th id="th-sort-completed" class="py-3 px-3 font-bold cursor-pointer hover:text-slate-900">Completato il</th>
+                    <th class="py-3 px-3 font-bold">Allegati</th>
+                    <th class="py-3 px-3 font-bold text-right">Azioni</th>
+                  </tr>
+                </thead>
+                <tbody id="table-body" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <!-- Input file nascosti -->
+  <input id="note-attachment-input" type="file" multiple class="hidden" />
+  <input id="import-json-input" type="file" accept=".json,application/json" class="hidden" />
+  <!-- Datalist suggerimenti tag -->
+  <datalist id="global-tags-datalist"></datalist>
+
+  <!-- Toast di notifica -->
+  <div id="toast-banner" class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 transition-all duration-200 translate-y-2">
+    <div class="bg-slate-900 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 border border-slate-700">
+      <span id="toast-text">Salvato</span>
+    </div>
+  </div>
+
+  <!-- MODALE IMPOSTAZIONI & SYNC (PACCHETTO 3) -->
+  <div id="settings-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-pop-in">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div>
+          <h2 class="text-base font-extrabold text-slate-900">Impostazioni, Autosave & Sincronizzazione</h2>
+          <p class="text-xs text-slate-500">Pacchetto 3 • Configurazione salvataggio automatico, file JSON locale e URL remoto</p>
+        </div>
+        <button id="close-settings-btn" type="button" class="p-1.5 rounded-xl bg-slate-200/70 hover:bg-slate-300 text-slate-700 cursor-pointer">
+          ✕
+        </button>
+      </div>
+
+      <div class="p-5 overflow-y-auto thin-scrollbar space-y-5 text-xs">
+        <!-- 1. AUTOSAVE -->
+        <section class="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">1. Salvataggio Automatico (Autosave)</h3>
+              <p class="text-[11px] text-slate-500">Salva periodicamente quando ci sono modifiche non ancora salvate</p>
+            </div>
+            <label class="inline-flex items-center gap-2 cursor-pointer font-bold text-slate-800">
+              <input id="cfg-autosave-enabled" type="checkbox" class="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer" />
+              <span>Attivo</span>
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 pt-1">
+            <label class="flex items-center gap-2 font-semibold text-slate-700">
+              <span>Intervallo (secondi):</span>
+              <input
+                id="cfg-autosave-seconds"
+                type="number"
+                min="3"
+                max="3600"
+                step="1"
+                value="15"
+                class="w-20 px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white font-mono font-bold text-center text-slate-900 focus:outline-none focus:border-slate-900 select-text"
+              />
+            </label>
+            <div class="flex items-center gap-1.5">
+              <button type="button" data-preset-sec="5" class="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-mono font-semibold cursor-pointer">5s</button>
+              <button type="button" data-preset-sec="10" class="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-mono font-semibold cursor-pointer">10s</button>
+              <button type="button" data-preset-sec="15" class="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-mono font-semibold cursor-pointer">15s</button>
+              <button type="button" data-preset-sec="30" class="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-mono font-semibold cursor-pointer">30s</button>
+              <button type="button" data-preset-sec="60" class="px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 font-mono font-semibold cursor-pointer">60s</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. FILE JSON LOCALE -->
+        <section class="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">2. File JSON nella stessa cartella (<code class="font-mono text-indigo-700">lavagna-postit-data.json</code>)</h3>
+              <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                All'avvio l'app tenta prioritariamente di leggere <code class="font-mono">./lavagna-postit-data.json</code>. Puoi collegare direttamente il file su disco (via File System Access API) oppure esportarlo/importarlo.
+              </p>
+            </div>
+            <span id="cfg-json-file-badge" class="px-2 py-1 rounded-lg bg-slate-200 text-slate-700 font-mono text-[10px] font-bold shrink-0">
+              Non collegato
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              id="link-local-json-btn"
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer"
+            >
+              <span>Collega / Crea file JSON su disco</span>
+            </button>
+            <button
+              id="open-local-json-btn"
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold cursor-pointer"
+            >
+              <span>Apri file JSON da disco</span>
+            </button>
+            <button
+              id="export-json-btn"
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold cursor-pointer"
+            >
+              <span>Scarica lavagna-postit-data.json</span>
+            </button>
+            <button
+              id="import-json-btn"
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold cursor-pointer"
+            >
+              <span>Importa JSON</span>
+            </button>
+          </div>
+          <p id="cfg-json-hint" class="text-[11px] text-slate-500"></p>
+        </section>
+
+        <!-- 3. SINCRONIZZAZIONE SU URL REMOTO -->
+        <section class="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">3. Sincronizzazione su URL Remoto / Webhook</h3>
+            <p class="text-[11px] text-slate-500">Specifica un endpoint HTTP/HTTPS che accetta JSON via <code class="font-mono">POST</code> (invio) e <code class="font-mono">GET</code> (lettura)</p>
+          </div>
+
+          <div class="space-y-2">
+            <label class="block">
+              <span class="font-semibold text-slate-700">URL Endpoint Sync:</span>
+              <input
+                id="cfg-sync-url"
+                type="url"
+                placeholder="https://esempio.it/api/lavagna-postit"
+                class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-xs text-slate-900 focus:outline-none focus:border-slate-900 select-text"
+              />
+            </label>
+
+            <label class="block">
+              <span class="font-semibold text-slate-700">Header Authorization opzionale (es. Bearer token):</span>
+              <input
+                id="cfg-sync-auth"
+                type="text"
+                placeholder="Bearer il-tuo-token"
+                class="mt-1 w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-mono text-xs text-slate-900 focus:outline-none focus:border-slate-900 select-text"
+              />
+            </label>
+
+            <label class="inline-flex items-center gap-2 cursor-pointer font-semibold text-slate-800 pt-1">
+              <input id="cfg-sync-auto-push" type="checkbox" class="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer" />
+              <span>Invia automaticamente (POST) ad ogni salvataggio manuale o autosave</span>
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+            <div class="flex items-center gap-2">
+              <button
+                id="sync-push-now-btn"
+                type="button"
+                class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold cursor-pointer"
+              >
+                ↑ Push ora (POST)
+              </button>
+              <button
+                id="sync-pull-now-btn"
+                type="button"
+                class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold cursor-pointer"
+              >
+                ↓ Pull ora (GET)
+              </button>
+            </div>
+            <span id="cfg-sync-log" class="text-[11px] font-mono text-slate-500">Nessuna sincronizzazione eseguita</span>
+          </div>
+        </section>
+      </div>
+
+      <div class="px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+        <button id="save-settings-btn" type="button" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer">
+          Applica e Salva Impostazioni
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale di conferma generica -->
+  <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 animate-pop-in">
+      <h2 id="confirm-modal-title" class="text-base font-bold text-slate-900">Conferma</h2>
+      <p id="confirm-modal-message" class="text-xs sm:text-sm text-slate-600 mt-1.5 leading-relaxed"></p>
+      <div class="mt-5 flex items-center justify-end gap-2">
+        <button id="confirm-cancel-btn" type="button" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer">
+          Annulla
+        </button>
+        <button id="confirm-ok-btn" type="button" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 cursor-pointer">
+          Conferma
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Rinomina Schermata -->
+  <div id="rename-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
+    <form id="rename-screen-form" class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 animate-pop-in">
+      <h2 class="text-base font-bold text-slate-900">Rinomina schermata</h2>
+      <input
+        id="rename-screen-input"
+        type="text"
+        maxlength="28"
+        required
+        class="mt-3 w-full px-3 py-2 text-sm rounded-xl border border-slate-300 focus:outline-none focus:border-slate-900 select-text"
+      />
+      <div class="mt-4 flex items-center justify-end gap-2">
+        <button id="cancel-rename-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer">
+          Annulla
+        </button>
+        <button type="submit" class="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 cursor-pointer">
+          Salva
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modale Gestione & Anteprima Allegati -->
+  <div id="attachment-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-xl w-full max-h-[88vh] flex flex-col overflow-hidden animate-pop-in">
+      <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+        <div>
+          <h3 id="att-modal-title" class="text-sm font-bold text-slate-900">Allegati del post-it</h3>
+          <p class="text-[11px] text-slate-500">Visualizza, scarica o aggiungi file alla nota</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="att-modal-add-btn" type="button" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
+            + Aggiungi file
+          </button>
+          <button id="close-att-modal-btn" type="button" class="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer">
+            ✕
+          </button>
+        </div>
+      </div>
+      <div id="att-modal-list" class="p-4 overflow-y-auto thin-scrollbar space-y-2.5 bg-slate-50 flex-1"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'lavagna_postit_pro_state_v260';
+      const SETTINGS_STORAGE_KEY = 'lavagna_postit_pro_settings_v260';
+      const AUTHOR_STORAGE_KEY = 'lavagna_postit_pro_default_author';
+      const DEFAULT_JSON_FILENAME = 'lavagna-postit-data.json';
+      const ALL_SCREENS_ID = '__ALL__';
+      const MAX_ATTACHMENT_BYTES = 1.5 * 1024 * 1024; // 1.5 MB per file
+
+      // Temi colore pastello
+      const COLOR_THEMES = {
+        yellow: {
+          name: 'Giallo',
+          cardBg: 'bg-amber-200/95 border-amber-300 text-amber-950',
+          headerBg: 'bg-amber-300/60 border-amber-300/80',
+          footerBg: 'bg-amber-300/40 border-amber-300/70',
+          dot: 'bg-amber-300 border-amber-500'
+        },
+        pink: {
+          name: 'Rosa',
+          cardBg: 'bg-rose-200/95 border-rose-300 text-rose-950',
+          headerBg: 'bg-rose-300/60 border-rose-300/80',
+          footerBg: 'bg-rose-300/40 border-rose-300/70',
+          dot: 'bg-rose-300 border-rose-500'
+        },
+        blue: {
+          name: 'Azzurro',
+          cardBg: 'bg-sky-200/95 border-sky-300 text-sky-950',
+          headerBg: 'bg-sky-300/60 border-sky-300/80',
+          footerBg: 'bg-sky-300/40 border-sky-300/70',
+          dot: 'bg-sky-300 border-sky-500'
+        },
+        green: {
+          name: 'Verde',
+          cardBg: 'bg-emerald-200/95 border-emerald-300 text-emerald-950',
+          headerBg: 'bg-emerald-300/60 border-emerald-300/80',
+          footerBg: 'bg-emerald-300/40 border-emerald-300/70',
+          dot: 'bg-emerald-300 border-emerald-500'
+        },
+        purple: {
+          name: 'Lilla',
+          cardBg: 'bg-purple-200/95 border-purple-300 text-purple-950',
+          headerBg: 'bg-purple-300/60 border-purple-300/80',
+          footerBg: 'bg-purple-300/40 border-purple-300/70',
+          dot: 'bg-purple-300 border-purple-500'
+        }
+      };
+
+      // Configurazione Stati
+      const STATUS_CONFIG = {
+        normale: {
+          label: 'Normale',
+          badgeClass: 'bg-white/80 text-slate-700 border-slate-300',
+          pillClass: 'bg-slate-100 text-slate-700 border-slate-300',
+          icon: '○'
+        },
+        urgente: {
+          label: 'Urgente',
+          badgeClass: 'bg-orange-600 text-white border-orange-700',
+          pillClass: 'bg-orange-100 text-orange-800 border-orange-300 font-bold',
+          icon: '!'
+        },
+        completato: {
+          label: 'Completato',
+          badgeClass: 'bg-emerald-600 text-white border-emerald-800',
+          pillClass: 'bg-emerald-100 text-emerald-800 border-emerald-300 font-bold',
+          icon: '✓'
+        },
+        scaduto: {
+          label: 'Scaduto',
+          badgeClass: 'bg-red-600 text-white border-red-800',
+          pillClass: 'bg-red-100 text-red-800 border-red-300 font-bold',
+          icon: '⏰'
+        },
+        annullato: {
+          label: 'Annullato',
+          badgeClass: 'bg-slate-700 text-white border-slate-900',
+          pillClass: 'bg-slate-200 text-slate-600 border-slate-300 line-through',
+          icon: '✕'
+        }
+      };
+
+      const STATUS_KEYS = ['normale', 'urgente', 'completato', 'scaduto', 'annullato'];
+
+      // Impostazioni Pacchetto 3
+      let syncSettings = {
+        autosaveEnabled: true,
+        autosaveSeconds: 15,
+        syncUrl: '',
+        syncAuthHeader: '',
+        syncAutoPush: false
+      };
+
+      // Handle File System Access API per scrittura diretta su file JSON locale
+      let localJsonFileHandle = null;
+      let autosaveCountdown = syncSettings.autosaveSeconds;
+      let autosaveTimerId = null;
+
+      // Stato Applicazione
+      let state = {
+        screens: [],
+        activeScreenId: ALL_SCREENS_ID,
+        notes: []
+      };
+
+      let defaultAuthor = 'MR';
+      let hasUnsavedChanges = false;
+      let currentView = 'board'; // 'board' | 'table'
+      let showArchived = false;
+      let tableSort = { field: 'createdAt', dir: 'desc' }; // 'createdAt' | 'dueDate' | 'completedAt' | 'status' | 'screen'
+      let highlightedNoteId = null;
+      let pendingAttachmentNoteId = null;
+      let activeAttachmentModalNoteId = null;
+      let pendingConfirmAction = null;
+      let renamingScreenId = null;
+      let highestZ = 20;
+
+      // Riferimenti DOM
+      const dom = {
+        toggleSidebarBtn: document.getElementById('toggle-sidebar-btn'),
+        leftSidebar: document.getElementById('left-sidebar'),
+        activeScreenBadge: document.getElementById('active-screen-badge'),
+        viewBoardBtn: document.getElementById('view-board-btn'),
+        viewTableBtn: document.getElementById('view-table-btn'),
+        defaultAuthorInput: document.getElementById('default-author-input'),
+        saveDefaultAuthorBtn: document.getElementById('save-default-author-btn'),
+        saveStatusDot: document.getElementById('save-status-dot'),
+        saveStatusText: document.getElementById('save-status-text'),
+        autosavePillBtn: document.getElementById('autosave-pill-btn'),
+        autosaveDot: document.getElementById('autosave-dot'),
+        autosaveStatusLabel: document.getElementById('autosave-status-label'),
+        explicitSaveBtn: document.getElementById('explicit-save-btn'),
+        openSettingsBtn: document.getElementById('open-settings-btn'),
+        downloadAppBtn: document.getElementById('download-app-btn'),
+        addNoteBtn: document.getElementById('add-note-btn'),
+        fullscreenBtn: document.getElementById('fullscreen-btn'),
+        fullscreenIconEnter: document.getElementById('fullscreen-icon-enter'),
+        fullscreenIconExit: document.getElementById('fullscreen-icon-exit'),
+        fullscreenLabel: document.getElementById('fullscreen-label'),
+        newScreenBtn: document.getElementById('new-screen-btn'),
+        newScreenForm: document.getElementById('new-screen-form'),
+        newScreenInput: document.getElementById('new-screen-input'),
+        cancelNewScreenBtn: document.getElementById('cancel-new-screen-btn'),
+        screensList: document.getElementById('screens-list'),
+        showArchivedCheckbox: document.getElementById('show-archived-checkbox'),
+        archivedCountBadge: document.getElementById('archived-count-badge'),
+        sidebarNotesCount: document.getElementById('sidebar-notes-count'),
+        sidebarSearchInput: document.getElementById('sidebar-search-input'),
+        sidebarTagFilter: document.getElementById('sidebar-tag-filter'),
+        sidebarStatusFilter: document.getElementById('sidebar-status-filter'),
+        sidebarNotesList: document.getElementById('sidebar-notes-list'),
+        sidebarStorageMode: document.getElementById('sidebar-storage-mode'),
+        board: document.getElementById('board'),
+        emptyState: document.getElementById('empty-state'),
+        notesLayer: document.getElementById('notes-layer'),
+        tableView: document.getElementById('table-view'),
+        tableSearchInput: document.getElementById('table-search-input'),
+        tableTagFilter: document.getElementById('table-tag-filter'),
+        tableStatusFilter: document.getElementById('table-status-filter'),
+        sortCreatedBtn: document.getElementById('sort-created-btn'),
+        sortCreatedDir: document.getElementById('sort-created-dir'),
+        sortDueBtn: document.getElementById('sort-due-btn'),
+        sortDueDir: document.getElementById('sort-due-dir'),
+        sortCompletedBtn: document.getElementById('sort-completed-btn'),
+        sortCompletedDir: document.getElementById('sort-completed-dir'),
+        sortStatusBtn: document.getElementById('sort-status-btn'),
+        sortStatusDir: document.getElementById('sort-status-dir'),
+        sortScreenBtn: document.getElementById('sort-screen-btn'),
+        sortScreenDir: document.getElementById('sort-screen-dir'),
+        thSortCreated: document.getElementById('th-sort-created'),
+        thSortDue: document.getElementById('th-sort-due'),
+        thSortCompleted: document.getElementById('th-sort-completed'),
+        thSortStatus: document.getElementById('th-sort-status'),
+        thSortScreen: document.getElementById('th-sort-screen'),
+        tableBody: document.getElementById('table-body'),
+        noteAttachmentInput: document.getElementById('note-attachment-input'),
+        importJsonInput: document.getElementById('import-json-input'),
+        globalTagsDatalist: document.getElementById('global-tags-datalist'),
+        toastBanner: document.getElementById('toast-banner'),
+        toastText: document.getElementById('toast-text'),
+        // Modale Impostazioni & Sync
+        settingsModal: document.getElementById('settings-modal'),
+        closeSettingsBtn: document.getElementById('close-settings-btn'),
+        cfgAutosaveEnabled: document.getElementById('cfg-autosave-enabled'),
+        cfgAutosaveSeconds: document.getElementById('cfg-autosave-seconds'),
+        cfgJsonFileBadge: document.getElementById('cfg-json-file-badge'),
+        cfgJsonHint: document.getElementById('cfg-json-hint'),
+        linkLocalJsonBtn: document.getElementById('link-local-json-btn'),
+        openLocalJsonBtn: document.getElementById('open-local-json-btn'),
+        exportJsonBtn: document.getElementById('export-json-btn'),
+        importJsonBtn: document.getElementById('import-json-btn'),
+        cfgSyncUrl: document.getElementById('cfg-sync-url'),
+        cfgSyncAuth: document.getElementById('cfg-sync-auth'),
+        cfgSyncAutoPush: document.getElementById('cfg-sync-auto-push'),
+        syncPushNowBtn: document.getElementById('sync-push-now-btn'),
+        syncPullNowBtn: document.getElementById('sync-pull-now-btn'),
+        cfgSyncLog: document.getElementById('cfg-sync-log'),
+        saveSettingsBtn: document.getElementById('save-settings-btn'),
+        // Altre modali
+        confirmModal: document.getElementById('confirm-modal'),
+        confirmModalTitle: document.getElementById('confirm-modal-title'),
+        confirmModalMessage: document.getElementById('confirm-modal-message'),
+        confirmCancelBtn: document.getElementById('confirm-cancel-btn'),
+        confirmOkBtn: document.getElementById('confirm-ok-btn'),
+        renameModal: document.getElementById('rename-modal'),
+        renameScreenForm: document.getElementById('rename-screen-form'),
+        renameScreenInput: document.getElementById('rename-screen-input'),
+        cancelRenameBtn: document.getElementById('cancel-rename-btn'),
+        attachmentModal: document.getElementById('attachment-modal'),
+        attModalTitle: document.getElementById('att-modal-title'),
+        attModalAddBtn: document.getElementById('att-modal-add-btn'),
+        closeAttModalBtn: document.getElementById('close-att-modal-btn'),
+        attModalList: document.getElementById('att-modal-list')
+      };
+
+      // Utilità di base
+      function uid(prefix) {
+        return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+      }
+
+      function escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        dom.toastText.textContent = msg;
+        dom.toastBanner.classList.remove('opacity-0', 'translate-y-2');
+        dom.toastBanner.classList.add('opacity-100', 'translate-y-0');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          dom.toastBanner.classList.add('opacity-0', 'translate-y-2');
+          dom.toastBanner.classList.remove('opacity-100', 'translate-y-0');
+        }, 2500);
+      }
+
+      function openConfirm(title, message, onConfirm) {
+        dom.confirmModalTitle.textContent = title;
+        dom.confirmModalMessage.textContent = message;
+        pendingConfirmAction = onConfirm;
+        dom.confirmModal.classList.remove('hidden');
+        dom.confirmModal.classList.add('flex');
+      }
+
+      function closeConfirm() {
+        pendingConfirmAction = null;
+        dom.confirmModal.classList.add('hidden');
+        dom.confirmModal.classList.remove('flex');
+      }
+
+      function todayISO() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return y + '-' + m + '-' + day;
+      }
+
+      function offsetDateISO(daysDelta) {
+        const d = new Date();
+        d.setDate(d.getDate() + daysDelta);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return y + '-' + m + '-' + day;
+      }
+
+      function formatDateIT(isoOrDate) {
+        if (!isoOrDate) return '—';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(isoOrDate)) {
+          const p = isoOrDate.split('-');
+          return p[2] + '/' + p[1] + '/' + p[0];
+        }
+        const d = new Date(isoOrDate);
+        if (isNaN(d.getTime())) return '—';
+        return (
+          String(d.getDate()).padStart(2, '0') +
+          '/' +
+          String(d.getMonth() + 1).padStart(2, '0') +
+          '/' +
+          d.getFullYear()
+        );
+      }
+
+      function getScreenName(screenId) {
+        const scr = state.screens.find(function (s) { return s.id === screenId; });
+        return scr ? scr.name : 'Generale';
+      }
+
+      function isDueOverdue(note) {
+        if (!note.dueDate) return false;
+        const eff = getEffectiveStatus(note);
+        if (eff === 'completato' || eff === 'annullato') return false;
+        return note.dueDate < todayISO();
+      }
+
+      function getEffectiveStatus(note) {
+        const st = note.status || 'normale';
+        if (st === 'completato' || st === 'annullato' || st === 'scaduto') return st;
+        if (note.dueDate && note.dueDate < todayISO()) return 'scaduto';
+        return st;
+      }
+
+      function getNoteTitle(note) {
+        if (note.subject && note.subject.trim()) return note.subject.trim();
+        if (note.text && note.text.trim()) {
+          const firstLine = note.text.trim().split('\n')[0];
+          return firstLine.length > 44 ? firstLine.slice(0, 44) + '…' : firstLine;
+        }
+        return 'Nota senza oggetto';
+      }
+
+      // =========================================================================
+      // PACCHETTO 3: AUTOSAVE, PERSISTENZA JSON LOCALE E SYNC URL REMOTO
+      // =========================================================================
+
+      function loadSyncSettings() {
+        try {
+          const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            syncSettings = Object.assign({}, syncSettings, parsed);
+          }
+        } catch (e) {
+          // Usa impostazioni default
+        }
+        autosaveCountdown = Math.max(3, Number(syncSettings.autosaveSeconds) || 15);
+        updateAutosaveUI();
+        updatePersistenceBadge();
+      }
+
+      function saveSyncSettings() {
+        try {
+          localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(syncSettings));
+        } catch (e) {
+          // Ignora errore quota
+        }
+      }
+
+      function updateAutosaveUI() {
+        if (syncSettings.autosaveEnabled) {
+          dom.autosaveDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+          dom.autosaveStatusLabel.textContent = 'Auto: ' + autosaveCountdown + 's';
+        } else {
+          dom.autosaveDot.className = 'w-1.5 h-1.5 rounded-full bg-slate-400';
+          dom.autosaveStatusLabel.textContent = 'Auto: OFF';
+        }
+      }
+
+      function updatePersistenceBadge() {
+        const hasFsApi = typeof window.showSaveFilePicker === 'function';
+        if (localJsonFileHandle) {
+          dom.cfgJsonFileBadge.textContent = 'Collegato: ' + localJsonFileHandle.name;
+          dom.cfgJsonFileBadge.className = 'px-2 py-1 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-300 font-mono text-[10px] font-bold shrink-0';
+          dom.sidebarStorageMode.textContent = 'JSON Disco + LocalStorage';
+        } else {
+          dom.cfgJsonFileBadge.textContent = 'LocalStorage + JSON';
+          dom.cfgJsonFileBadge.className = 'px-2 py-1 rounded-lg bg-slate-200 text-slate-700 font-mono text-[10px] font-bold shrink-0';
+          dom.sidebarStorageMode.textContent = syncSettings.syncUrl ? 'Local + Sync URL' : 'JSON + LocalStorage';
+        }
+
+        if (dom.cfgJsonHint) {
+          dom.cfgJsonHint.textContent = hasFsApi
+            ? 'Il tuo browser supporta la scrittura diretta sul file JSON su disco senza download ripetuti.'
+            : 'Il tuo browser usa download/importazione standard per salvare il file lavagna-postit-data.json.';
+        }
+      }
+
+      function startAutosaveTicker() {
+        if (autosaveTimerId) clearInterval(autosaveTimerId);
+        autosaveTimerId = setInterval(function () {
+          if (!syncSettings.autosaveEnabled) {
+            updateAutosaveUI();
+            return;
+          }
+          if (autosaveCountdown > 1) {
+            autosaveCountdown -= 1;
+            updateAutosaveUI();
+          } else {
+            autosaveCountdown = Math.max(3, Number(syncSettings.autosaveSeconds) || 15);
+            updateAutosaveUI();
+            if (hasUnsavedChanges) {
+              saveAllChannels({ silent: true, isAutosave: true });
+            }
+          }
+        }, 1000);
+      }
+
+      function markUnsaved() {
+        hasUnsavedChanges = true;
+        dom.saveStatusDot.className = 'w-2 h-2 rounded-full bg-amber-500 animate-pulse';
+        dom.saveStatusText.textContent = 'Modifiche non salvate';
+        dom.saveStatusText.className = 'text-amber-700 font-semibold';
+      }
+
+      function buildExportPayload() {
+        return {
+          app: 'Lavagna Post-It Pro',
+          version: '2.6.0-dev',
+          exportedAt: new Date().toISOString(),
+          screens: state.screens,
+          activeScreenId: state.activeScreenId,
+          notes: state.notes
+        };
+      }
+
+      async function writeToLinkedJsonFile(payload) {
+        if (!localJsonFileHandle) return false;
+        try {
+          const writable = await localJsonFileHandle.createWritable();
+          await writable.write(JSON.stringify(payload, null, 2));
+          await writable.close();
+          return true;
+        } catch (err) {
+          localJsonFileHandle = null;
+          updatePersistenceBadge();
+          return false;
+        }
+      }
+
+     async function pushToRemoteUrl(silent) {
+  const url = (syncSettings.syncUrl || '').trim();
+  if (!url) {
+    if (!silent) showToast('Specifica prima un URL remoto nelle impostazioni');
+    return false;
+  }
+
+  const bodyString = JSON.stringify(buildExportPayload());
+  const headers = { 'Content-Type': 'text/plain;charset=utf-8' };
+  if (syncSettings.syncAuthHeader && syncSettings.syncAuthHeader.trim()) {
+    headers['Authorization'] = syncSettings.syncAuthHeader.trim();
+  }
+
+  const nowStr = () =>
+    new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  try {
+    // 1. Invio standard con text/plain (evita il preflight CORS OPTIONS su Google Apps Script)
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: headers,
+      body: bodyString
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+
+    if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Push OK alle ' + nowStr();
+    if (!silent) showToast('Sincronizzazione Push (POST) completata');
+    return true;
+  } catch (err) {
+    // 2. Fallback automatico no-cors in caso di NetworkError / blocco CORS da file://
+    const isNetworkOrCors =
+      err instanceof TypeError ||
+      /NetworkError|Failed to fetch|Load failed|CORS/i.test(String(err && err.message));
+
+    if (isNetworkOrCors) {
+      try {
+        await fetch(url, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: bodyString
+        });
+        if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Push inviato (no-cors) alle ' + nowStr() + ' - verifica con Pull';
+        if (!silent) showToast('Push inviato (no-cors): verifica con Pull o su Drive');
+        return true;
+      } catch (err2) {
+        if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Errore Push: ' + err2.message;
+        if (!silent) showToast('Errore Push URL: ' + err2.message);
+        return false;
+      }
+    }
+
+    if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Errore Push: ' + err.message;
+    if (!silent) showToast('Errore Push URL: ' + err.message);
+    return false;
+  }
+}
+
+
+     async function pullFromRemoteUrl() {
+  const url = (syncSettings.syncUrl || '').trim();
+  if (!url) {
+    showToast('Specifica prima un URL remoto nelle impostazioni');
+    return;
+  }
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store'
+    });
+
+    if (!res.ok) {
+      throw new Error('HTTP ' + res.status);
+    }
+
+    const rawText = await res.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch (_) {
+      const snippet = rawText.slice(0, 120).replace(/\s+/g, ' ').trim();
+      throw new Error('Risposta non JSON (possibile login o errore HTML): ' + snippet);
+    }
+
+    if (data && data.status === 'error') {
+      throw new Error(data.message || 'Errore restituito dallo script remoto');
+    }
+
+    if (data && Array.isArray(data.screens) && Array.isArray(data.notes)) {
+      state.screens = data.screens;
+      state.notes = data.notes;
+      if (data.activeScreenId) state.activeScreenId = data.activeScreenId;
+      normalizeStateData();
+      await saveAllChannels({ silent: true, skipRemotePush: true });
+      renderAll();
+
+      const nowStr = new Date().toLocaleTimeString('it-IT', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+      if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Pull OK alle ' + nowStr;
+      showToast('Dati caricati da URL remoto (Pull GET)');
+    } else {
+      showToast('Formato JSON remoto non valido');
+    }
+  } catch (err) {
+    const msg = (err && err.message) ? err.message : String(err);
+    if (dom.cfgSyncLog) dom.cfgSyncLog.textContent = 'Errore Pull: ' + msg;
+    showToast('Errore Pull URL: ' + msg);
+  }
+}
+
+
+      async function saveAllChannels(options) {
+        const opts = options || {};
+        const payload = buildExportPayload();
+
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (err) {
+          showToast('Errore salvataggio browser: spazio esaurito');
+          return;
+        }
+
+        let wroteFile = false;
+        if (localJsonFileHandle) {
+          wroteFile = await writeToLinkedJsonFile(payload);
+        }
+
+        if (syncSettings.syncUrl && syncSettings.syncAutoPush && !opts.skipRemotePush) {
+          await pushToRemoteUrl(true);
+        }
+
+        hasUnsavedChanges = false;
+        autosaveCountdown = Math.max(3, Number(syncSettings.autosaveSeconds) || 15);
+        updateAutosaveUI();
+
+        const now = new Date();
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        const prefix = opts.isAutosave ? 'Autosave ' : 'Salvato alle ';
+        dom.saveStatusDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        dom.saveStatusText.textContent = prefix + hh + ':' + mm + (wroteFile ? ' (JSON)' : '');
+        dom.saveStatusText.className = 'text-emerald-700 font-medium';
+
+        if (!opts.silent) {
+          showToast('Salvataggio completato (' + hh + ':' + mm + ')');
+        }
+      }
+
+      function normalizeStateData() {
+        if (!Array.isArray(state.screens) || state.screens.length === 0) {
+          state.screens = [{ id: uid('scr'), name: 'Lavoro & Progetti' }];
+        }
+        if (!state.activeScreenId) {
+          state.activeScreenId = ALL_SCREENS_ID;
+        }
+        if (!Array.isArray(state.notes)) {
+          state.notes = [];
+        }
+        state.notes.forEach(function (n) {
+          if ((n.zIndex || 10) > highestZ) highestZ = n.zIndex;
+        });
+      }
+
+      function seedDefaultDemoData() {
+        const s1 = uid('scr');
+        const s2 = uid('scr');
+        state = {
+          screens: [
+            { id: s1, name: 'Lavoro & Progetti' },
+            { id: s2, name: 'Personale' }
+          ],
+          activeScreenId: ALL_SCREENS_ID,
+          notes: [
+            {
+              id: uid('note'),
+              screenId: s1,
+              subject: 'Revisione specifiche Q4',
+              text: 'Controllare i requisiti con il team tecnico e inviare riepilogo.',
+              createdAt: offsetDateISO(-3),
+              dueDate: offsetDateISO(3),
+              completedAt: null,
+              color: 'yellow',
+              status: 'urgente',
+              tags: ['progetto', 'team'],
+              author: defaultAuthor,
+              archived: false,
+              attachments: [],
+              x: 40,
+              y: 36,
+              zIndex: 11
+            },
+            {
+              id: uid('note'),
+              screenId: s1,
+              subject: 'Consegna report mensile',
+              text: 'Report inviato e validato dalla direzione.',
+              createdAt: offsetDateISO(-5),
+              dueDate: offsetDateISO(-1),
+              completedAt: todayISO(),
+              color: 'green',
+              status: 'completato',
+              tags: ['amministrazione', 'report'],
+              author: defaultAuthor,
+              archived: false,
+              attachments: [],
+              x: 340,
+              y: 42,
+              zIndex: 12
+            },
+            {
+              id: uid('note'),
+              screenId: s1,
+              subject: 'Rinnovo licenze cloud',
+              text: 'Verificare fattura fornitore prima del blocco servizio.',
+              createdAt: offsetDateISO(-6),
+              dueDate: offsetDateISO(-2),
+              completedAt: null,
+              color: 'pink',
+              status: 'normale',
+              tags: ['it', 'urgenze'],
+              author: 'AL',
+              archived: false,
+              attachments: [],
+              x: 640,
+              y: 48,
+              zIndex: 13
+            },
+            {
+              id: uid('note'),
+              screenId: s2,
+              subject: 'Prenotare visita medica',
+              text: 'Chiamare segreteria studio la mattina.',
+              createdAt: offsetDateISO(-1),
+              dueDate: offsetDateISO(5),
+              completedAt: null,
+              color: 'blue',
+              status: 'normale',
+              tags: ['salute'],
+              author: defaultAuthor,
+              archived: false,
+              attachments: [],
+              x: 50,
+              y: 45,
+              zIndex: 14
+            }
+          ]
+        };
+      }
+
+      // Caricamento iniziale: prioritariamente da ./lavagna-postit-data.json nella stessa cartella
+      async function bootstrapApp() {
+        const savedAuthor = localStorage.getItem(AUTHOR_STORAGE_KEY);
+        if (savedAuthor) {
+          defaultAuthor = savedAuthor.toUpperCase().slice(0, 6);
+        }
+        dom.defaultAuthorInput.value = defaultAuthor;
+
+        loadSyncSettings();
+
+        let loadedFromFolderJson = false;
+        try {
+          const response = await fetch('./' + DEFAULT_JSON_FILENAME, { cache: 'no-store' });
+          if (response.ok) {
+            const folderData = await response.json();
+            if (folderData && Array.isArray(folderData.screens) && Array.isArray(folderData.notes)) {
+              state.screens = folderData.screens;
+              state.notes = folderData.notes;
+              state.activeScreenId = folderData.activeScreenId || ALL_SCREENS_ID;
+              loadedFromFolderJson = true;
+              dom.sidebarStorageMode.textContent = 'Caricato da JSON cartella';
+              showToast('Dati caricati da ' + DEFAULT_JSON_FILENAME);
+            }
+          }
+        } catch (err) {
+          // Su file:// o se il file non esiste ancora nella cartella, usa localStorage o crea stato iniziale
+        }
+
+        if (!loadedFromFolderJson) {
+          const rawLocal = localStorage.getItem(STORAGE_KEY);
+          if (rawLocal) {
+            try {
+              const parsed = JSON.parse(rawLocal);
+              if (parsed && Array.isArray(parsed.screens) && parsed.screens.length > 0) {
+                state = parsed;
+              } else {
+                seedDefaultDemoData();
+              }
+            } catch (e) {
+              seedDefaultDemoData();
+            }
+          } else {
+            seedDefaultDemoData();
+          }
+        }
+
+        normalizeStateData();
+        await saveAllChannels({ silent: true, skipRemotePush: true });
+        renderAll();
+        startAutosaveTicker();
+      }
+
+      // =========================================================================
+      // MUTAZIONI NOTE & SCHERMATE
+      // =========================================================================
+
+      function setNoteStatus(noteId, newStatus) {
+        const note = state.notes.find(function (n) { return n.id === noteId; });
+        if (!note || !STATUS_CONFIG[newStatus]) return;
+        note.status = newStatus;
+        if (newStatus === 'completato') {
+          note.completedAt = todayISO();
+          showToast('Segnato come Completato il ' + formatDateIT(note.completedAt));
+        } else {
+          note.completedAt = null;
+          showToast('Stato aggiornato: ' + STATUS_CONFIG[newStatus].label);
+        }
+        markUnsaved();
+        renderAll();
+      }
+
+      function cycleNoteStatus(noteId) {
+        const note = state.notes.find(function (n) { return n.id === noteId; });
+        if (!note) return;
+        const curr = getEffectiveStatus(note);
+        const idx = STATUS_KEYS.indexOf(curr);
+        const next = STATUS_KEYS[(idx + 1) % STATUS_KEYS.length];
+        setNoteStatus(noteId, next);
+      }
+
+      function createNote(x, y) {
+        const targetScreenId =
+          state.activeScreenId === ALL_SCREENS_ID
+            ? (state.screens[0] ? state.screens[0].id : uid('scr'))
+            : state.activeScreenId;
+
+        const boardRect = dom.board.getBoundingClientRect();
+        const existingCount = state.notes.filter(function (n) {
+          return (state.activeScreenId === ALL_SCREENS_ID || n.screenId === targetScreenId) && !n.archived;
+        }).length;
+
+        const posX = typeof x === 'number'
+          ? Math.max(16, Math.min(x, Math.max(40, boardRect.width - 290)))
+          : 36 + ((existingCount * 28) % Math.max(120, boardRect.width - 330));
+        const posY = typeof y === 'number'
+          ? Math.max(16, Math.min(y, Math.max(40, boardRect.height - 300)))
+          : 36 + ((existingCount * 24) % Math.max(120, boardRect.height - 330));
+
+        highestZ += 1;
+        const newNote = {
+          id: uid('note'),
+          screenId: targetScreenId,
+          subject: '',
+          text: '',
+          createdAt: todayISO(),
+          dueDate: '',
+          completedAt: null,
+          color: 'yellow',
+          status: 'normale',
+          tags: [],
+          author: defaultAuthor || 'MR',
+          archived: false,
+          attachments: [],
+          x: Math.round(posX),
+          y: Math.round(posY),
+          zIndex: highestZ
+        };
+        state.notes.push(newNote);
+        markUnsaved();
+        renderAll();
+        if (state.activeScreenId === ALL_SCREENS_ID) {
+          showToast('Nuovo post-it creato in "' + getScreenName(targetScreenId) + '"');
+        }
+      }
+
+      // Filtraggio note per la schermata attiva (inclusa schermata "Tutti")
+      function getFilteredNotesForActiveScreen(source) {
+        const search = (source === 'table' ? dom.tableSearchInput.value : dom.sidebarSearchInput.value)
+          .trim()
+          .toLowerCase();
+        const tagFilter = source === 'table' ? dom.tableTagFilter.value : dom.sidebarTagFilter.value;
+        const statusFilter = source === 'table' ? dom.tableStatusFilter.value : dom.sidebarStatusFilter.value;
+        const isAll = state.activeScreenId === ALL_SCREENS_ID;
+
+        return state.notes.filter(function (n) {
+          if (!isAll && n.screenId !== state.activeScreenId) return false;
+          if (!showArchived && n.archived) return false;
+          const effStatus = getEffectiveStatus(n);
+          if (statusFilter && effStatus !== statusFilter) return false;
+          if (tagFilter && !(n.tags || []).includes(tagFilter)) return false;
+          if (search) {
+            const hay = [
+              n.subject || '',
+              n.text || '',
+              n.author || '',
+              getScreenName(n.screenId),
+              (n.tags || []).join(' ')
+            ].join(' ').toLowerCase();
+            if (!hay.includes(search)) return false;
+          }
+          return true;
+        });
+      }
+
+      function refreshTagOptions() {
+        const tagSet = new Set();
+        state.notes.forEach(function (n) {
+          (n.tags || []).forEach(function (t) { tagSet.add(t); });
+        });
+        const allTags = Array.from(tagSet).sort();
+
+        dom.globalTagsDatalist.innerHTML = allTags
+          .map(function (t) { return '<option value="' + escapeHtml(t) + '"></option>'; })
+          .join('');
+
+        [dom.sidebarTagFilter, dom.tableTagFilter].forEach(function (sel) {
+          const prev = sel.value;
+          sel.innerHTML = '<option value="">Tutti i tag</option>' +
+            allTags.map(function (t) {
+              return '<option value="' + escapeHtml(t) + '">#' + escapeHtml(t) + '</option>';
+            }).join('');
+          if (allTags.includes(prev)) sel.value = prev;
+        });
+      }
+
+      // =========================================================================
+      // RENDERING UI
+      // =========================================================================
+
+      function renderScreens() {
+        const isAllActive = state.activeScreenId === ALL_SCREENS_ID;
+        const activeScreen = state.screens.find(function (s) { return s.id === state.activeScreenId; });
+        dom.activeScreenBadge.textContent = isAllActive ? 'Tutti' : (activeScreen ? activeScreen.name : 'Schermata');
+
+        const totalActiveCount = state.notes.filter(function (n) { return !n.archived; }).length;
+        const allItemHtml =
+          '<li class="group flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer border ' +
+          (isAllActive
+            ? 'bg-indigo-600 text-white border-indigo-700 shadow-2xs'
+            : 'bg-indigo-50/70 text-indigo-900 border-indigo-200/80 hover:bg-indigo-100/80') +
+          '" data-action="select-screen" data-screen-id="' + ALL_SCREENS_ID + '">' +
+            '<div class="flex items-center gap-2 min-w-0 flex-1">' +
+              '<span class="text-xs">❖</span>' +
+              '<span class="truncate">Tutti</span>' +
+            '</div>' +
+            '<span class="px-1.5 py-0.5 text-[10px] rounded-full ' +
+            (isAllActive ? 'bg-white/20 text-white' : 'bg-indigo-200/80 text-indigo-900') + '">' + totalActiveCount + '</span>' +
+          '</li>';
+
+        const screensHtml = state.screens.map(function (scr) {
+          const isActive = scr.id === state.activeScreenId;
+          const count = state.notes.filter(function (n) {
+            return n.screenId === scr.id && !n.archived;
+          }).length;
+
+          return (
+            '<li class="group flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ' +
+            (isActive ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-700 hover:bg-slate-100') +
+            '" data-action="select-screen" data-screen-id="' + scr.id + '">' +
+              '<div class="flex items-center gap-2 min-w-0 flex-1">' +
+                '<span class="w-2 h-2 rounded-full shrink-0 ' + (isActive ? 'bg-amber-300' : 'bg-slate-300') + '"></span>' +
+                '<span class="truncate">' + escapeHtml(scr.name) + '</span>' +
+              '</div>' +
+              '<div class="flex items-center gap-1 shrink-0">' +
+                '<span class="px-1.5 py-0.5 text-[10px] rounded-full ' +
+                (isActive ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-600') + '">' + count + '</span>' +
+                '<button type="button" data-action="rename-screen" data-screen-id="' + scr.id + '" title="Rinomina" class="p-1 rounded hover:bg-white/20 opacity-70 hover:opacity-100 cursor-pointer">✎</button>' +
+                (state.screens.length > 1
+                  ? '<button type="button" data-action="delete-screen" data-screen-id="' + scr.id + '" title="Elimina" class="p-1 rounded hover:bg-rose-500/30 opacity-70 hover:opacity-100 cursor-pointer">✕</button>'
+                  : '') +
+              '</div>' +
+            '</li>'
+          );
+        }).join('');
+
+        dom.screensList.innerHTML = allItemHtml + screensHtml;
+
+        const archCount = state.notes.filter(function (n) {
+          return (isAllActive || n.screenId === state.activeScreenId) && n.archived;
+        }).length;
+        dom.archivedCountBadge.textContent = archCount + ' arch.';
+      }
+
+      function renderSidebarNotes() {
+        const list = getFilteredNotesForActiveScreen('sidebar');
+        const isAllView = state.activeScreenId === ALL_SCREENS_ID;
+        dom.sidebarNotesCount.textContent = String(list.length);
+
+        if (list.length === 0) {
+          dom.sidebarNotesList.innerHTML =
+            '<div class="text-center py-6 px-3 text-xs text-slate-400 bg-white rounded-xl border border-dashed border-slate-200">' +
+              'Nessuna nota trovata con i filtri attuali.' +
+            '</div>';
+          return;
+        }
+
+        dom.sidebarNotesList.innerHTML = list.map(function (n) {
+          const theme = COLOR_THEMES[n.color] || COLOR_THEMES.yellow;
+          const eff = getEffectiveStatus(n);
+          const stCfg = STATUS_CONFIG[eff] || STATUS_CONFIG.normale;
+          const overdue = isDueOverdue(n);
+          const title = getNoteTitle(n);
+
+          const dueBadge = overdue
+            ? '<span class="px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-[10px]">SCADUTO • ' + formatDateIT(n.dueDate) + '</span>'
+            : '<span class="text-slate-500">Scad: ' + formatDateIT(n.dueDate) + '</span>';
+
+          const completedBadge = (eff === 'completato' && n.completedAt)
+            ? '<span class="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-[10px]">✓ Completato il ' + formatDateIT(n.completedAt) + '</span>'
+            : '';
+
+          const screenChip = isAllView
+            ? '<span class="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-bold truncate max-w-[110px]">' +
+                escapeHtml(getScreenName(n.screenId)) +
+              '</span>'
+            : '';
+
+          const tagsMarkup = (n.tags && n.tags.length > 0)
+            ? '<div class="flex flex-wrap gap-1 mt-1">' +
+              n.tags.map(function (t) {
+                return '<span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 text-[9px] font-semibold">#' + escapeHtml(t) + '</span>';
+              }).join('') +
+              '</div>'
+            : '';
+
+          return (
+            '<div data-action="focus-note" data-note-id="' + n.id + '" class="p-2.5 rounded-xl bg-white border border-slate-200 hover:border-slate-400 shadow-2xs transition cursor-pointer ' +
+            (n.archived ? 'opacity-65' : '') + '">' +
+              '<div class="flex items-start justify-between gap-1.5">' +
+                '<div class="flex items-center gap-1.5 min-w-0">' +
+                  '<span class="w-2.5 h-2.5 rounded-full border shrink-0 ' + theme.dot + '"></span>' +
+                  '<span class="px-1.5 py-0.2 rounded border text-[10px] ' + stCfg.pillClass + '">' + stCfg.icon + '</span>' +
+                  '<span class="text-xs font-bold text-slate-800 truncate ' + (eff === 'annullato' ? 'line-through text-slate-400' : '') + '">' +
+                    escapeHtml(title) +
+                  '</span>' +
+                '</div>' +
+                (n.author
+                  ? '<span class="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded bg-slate-100 text-slate-700 shrink-0">' + escapeHtml(n.author) + '</span>'
+                  : '') +
+              '</div>' +
+              (screenChip ? '<div class="mt-1">' + screenChip + '</div>' : '') +
+              tagsMarkup +
+              '<div class="mt-1.5 flex flex-col gap-0.5 text-[10px]">' +
+                '<span class="text-slate-400">Ins: ' + formatDateIT(n.createdAt) + '</span>' +
+                '<div>' + dueBadge + '</div>' +
+                (completedBadge ? '<div>' + completedBadge + '</div>' : '') +
+              '</div>' +
+            '</div>'
+          );
+        }).join('');
+      }
+
+      function renderBoard() {
+        const isAllView = state.activeScreenId === ALL_SCREENS_ID;
+        const visibleNotes = state.notes.filter(function (n) {
+          if (!isAllView && n.screenId !== state.activeScreenId) return false;
+          if (!showArchived && n.archived) return false;
+          return true;
+        });
+
+        dom.emptyState.style.display = visibleNotes.length === 0 ? 'flex' : 'none';
+
+        dom.notesLayer.innerHTML = visibleNotes.map(function (n) {
+          const theme = COLOR_THEMES[n.color] || COLOR_THEMES.yellow;
+          const eff = getEffectiveStatus(n);
+          const stCfg = STATUS_CONFIG[eff] || STATUS_CONFIG.normale;
+          const overdue = isDueOverdue(n);
+          const attCount = (n.attachments || []).length;
+          const isHighlighted = highlightedNoteId === n.id;
+
+          const colorDots = Object.keys(COLOR_THEMES).map(function (cKey) {
+            const cTheme = COLOR_THEMES[cKey];
+            const ring = n.color === cKey ? 'ring-2 ring-slate-900 scale-110' : 'opacity-80 hover:opacity-100';
+            return (
+              '<button type="button" data-action="set-color" data-note-id="' + n.id + '" data-color="' + cKey + '" title="' + cTheme.name + '" ' +
+              'class="w-3.5 h-3.5 rounded-full border ' + cTheme.dot + ' ' + ring + ' transition cursor-pointer"></button>'
+            );
+          }).join('');
+
+          const tagsChips = (n.tags || []).map(function (t) {
+            return (
+              '<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/10 text-[10px] font-semibold">' +
+                '#' + escapeHtml(t) +
+                '<button type="button" data-action="remove-tag" data-note-id="' + n.id + '" data-tag="' + escapeHtml(t) + '" class="hover:text-red-700 font-bold cursor-pointer">×</button>' +
+              '</span>'
+            );
+          }).join('');
+
+          const screenOriginBanner = isAllView
+            ? '<div class="px-2.5 py-1 bg-indigo-950/10 border-b border-black/10 flex items-center justify-between text-[10px] font-bold">' +
+                '<span>📌 ' + escapeHtml(getScreenName(n.screenId)) + '</span>' +
+              '</div>'
+            : '';
+
+          const dueContainerClass = overdue
+            ? 'bg-red-600 text-white px-1.5 py-0.5 rounded-md font-bold shadow-2xs'
+            : 'opacity-90 font-semibold';
+
+          const completedBanner = (eff === 'completato' && n.completedAt)
+            ? '<div class="px-2 py-1 rounded-md bg-emerald-600 text-white font-bold text-[10px] flex items-center justify-between shadow-2xs">' +
+                '<span>✓ Completato il ' + formatDateIT(n.completedAt) + '</span>' +
+              '</div>'
+            : '';
+
+          return (
+            '<article data-note-card="' + n.id + '" style="left:' + n.x + 'px;top:' + n.y + 'px;z-index:' + (n.zIndex || 10) + ';" ' +
+            'class="postit-card absolute w-72 rounded-2xl border shadow-md flex flex-col overflow-hidden ' +
+            theme.cardBg + ' ' + (n.archived ? 'opacity-75 ring-2 ring-slate-400/60' : '') + ' ' + (isHighlighted ? 'highlight-note' : '') + '">' +
+
+              // HEADER TRASCINABILE
+              '<div data-drag-handle="' + n.id + '" class="px-2.5 py-2 border-b flex items-center justify-between gap-1 cursor-grab active:cursor-grabbing ' + theme.headerBg + '">' +
+                '<button type="button" data-action="cycle-status" data-note-id="' + n.id + '" title="Stato: ' + stCfg.label + ' (clicca per cambiare)" ' +
+                'class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-bold transition cursor-pointer ' + stCfg.badgeClass + '">' +
+                  '<span>' + stCfg.icon + '</span>' +
+                  '<span>' + stCfg.label + '</span>' +
+                '</button>' +
+
+                '<div class="flex items-center gap-1">' + colorDots + '</div>' +
+
+                '<div class="flex items-center gap-0.5">' +
+                  '<button type="button" data-action="open-attachments" data-note-id="' + n.id + '" title="Allegati (' + attCount + ')" ' +
+                  'class="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg hover:bg-black/10 text-[10px] font-bold cursor-pointer">' +
+                    '<span>📎</span>' +
+                    (attCount > 0 ? '<span class="px-1 rounded-full bg-black/15">' + attCount + '</span>' : '') +
+                  '</button>' +
+                  '<button type="button" data-action="toggle-archive" data-note-id="' + n.id + '" title="' + (n.archived ? 'Ripristina dall\'archivio' : 'Archivia nota') + '" ' +
+                  'class="p-1 rounded-lg hover:bg-black/10 text-xs cursor-pointer">' +
+                    (n.archived ? '📤' : '📥') +
+                  '</button>' +
+                  '<button type="button" data-action="delete-note" data-note-id="' + n.id + '" title="Elimina nota" ' +
+                  'class="p-1 rounded-lg hover:bg-rose-600 hover:text-white text-xs font-bold cursor-pointer">✕</button>' +
+                '</div>' +
+              '</div>' +
+
+              screenOriginBanner +
+
+              // CORPO
+              '<div class="p-2.5 flex flex-col gap-1.5">' +
+                '<div class="flex items-center gap-1.5">' +
+                  '<input type="text" data-field="subject" data-note-id="' + n.id + '" value="' + escapeHtml(n.subject || '') + '" ' +
+                  'placeholder="Oggetto nota..." class="flex-1 min-w-0 bg-white/45 focus:bg-white/80 rounded-lg px-2 py-1 text-xs font-bold placeholder-current/50 focus:outline-none select-text ' +
+                  (eff === 'annullato' ? 'line-through opacity-60' : '') + '" />' +
+                  '<input type="text" data-field="author" data-note-id="' + n.id + '" maxlength="6" value="' + escapeHtml(n.author || '') + '" ' +
+                  'title="Sigla autore" placeholder="AUT" class="w-11 bg-black/10 focus:bg-white/80 rounded-lg px-1 py-1 text-[10px] font-mono font-bold uppercase text-center focus:outline-none select-text" />' +
+                '</div>' +
+
+                '<textarea rows="4" data-field="text" data-note-id="' + n.id + '" placeholder="Scrivi qui il testo del post-it..." ' +
+                'class="note-textarea w-full bg-transparent text-xs leading-relaxed placeholder-current/50 focus:outline-none select-text ' +
+                (eff === 'annullato' ? 'line-through opacity-60' : '') + '">' + escapeHtml(n.text || '') + '</textarea>' +
+
+                '<div class="flex flex-wrap items-center gap-1 pt-1 border-t border-black/10">' +
+                  tagsChips +
+                  '<input type="text" list="global-tags-datalist" data-action="add-tag-input" data-note-id="' + n.id + '" ' +
+                  'placeholder="+ tag (Invio)" class="flex-1 min-w-[85px] bg-transparent text-[10px] font-medium placeholder-current/55 focus:outline-none select-text" />' +
+                '</div>' +
+              '</div>' +
+
+              // FOOTER
+              '<div class="px-2.5 py-2 border-t flex flex-col gap-1.5 text-[10px] ' + theme.footerBg + '">' +
+                '<div class="flex items-center justify-between gap-1">' +
+                  '<span class="opacity-75 font-medium" title="Data inserimento">Ins: ' + formatDateIT(n.createdAt) + '</span>' +
+                  '<label class="inline-flex items-center gap-1 cursor-pointer ' + dueContainerClass + '">' +
+                    '<span>' + (overdue ? 'SCADUTO:' : 'Scad:') + '</span>' +
+                    '<input type="date" data-field="dueDate" data-note-id="' + n.id + '" value="' + escapeHtml(n.dueDate || '') + '" ' +
+                    'class="bg-transparent text-[10px] font-bold focus:outline-none cursor-pointer max-w-[96px] ' + (overdue ? 'text-white' : '') + '" />' +
+                  '</label>' +
+                '</div>' +
+                completedBanner +
+              '</div>' +
+            '</article>'
+          );
+        }).join('');
+      }
+
+      function renderTable() {
+        const rows = getFilteredNotesForActiveScreen('table').slice();
+
+        rows.sort(function (a, b) {
+          let cmp = 0;
+          if (tableSort.field === 'createdAt') {
+            cmp = (a.createdAt || '').localeCompare(b.createdAt || '');
+          } else if (tableSort.field === 'dueDate') {
+            if (!a.dueDate && !b.dueDate) cmp = 0;
+            else if (!a.dueDate) return 1;
+            else if (!b.dueDate) return -1;
+            else cmp = a.dueDate.localeCompare(b.dueDate);
+          } else if (tableSort.field === 'completedAt') {
+            if (!a.completedAt && !b.completedAt) cmp = 0;
+            else if (!a.completedAt) return 1;
+            else if (!b.completedAt) return -1;
+            else cmp = a.completedAt.localeCompare(b.completedAt);
+          } else if (tableSort.field === 'status') {
+            cmp = getEffectiveStatus(a).localeCompare(getEffectiveStatus(b));
+          } else if (tableSort.field === 'screen') {
+            cmp = getScreenName(a.screenId).localeCompare(getScreenName(b.screenId));
+          }
+          return tableSort.dir === 'asc' ? cmp : -cmp;
+        });
+
+        const activeCls = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer bg-slate-900 text-white border-slate-900';
+        const idleCls = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer bg-white text-slate-700 border-slate-200 hover:bg-slate-100';
+        const arrow = tableSort.dir === 'asc' ? '↑' : '↓';
+
+        dom.sortCreatedBtn.className = tableSort.field === 'createdAt' ? activeCls : idleCls;
+        dom.sortCreatedDir.textContent = tableSort.field === 'createdAt' ? arrow : '↕';
+
+        dom.sortDueBtn.className = tableSort.field === 'dueDate' ? activeCls : idleCls;
+        dom.sortDueDir.textContent = tableSort.field === 'dueDate' ? arrow : '↕';
+
+        dom.sortCompletedBtn.className = tableSort.field === 'completedAt' ? activeCls : idleCls;
+        dom.sortCompletedDir.textContent = tableSort.field === 'completedAt' ? arrow : '↕';
+
+        dom.sortStatusBtn.className = tableSort.field === 'status' ? activeCls : idleCls;
+        dom.sortStatusDir.textContent = tableSort.field === 'status' ? arrow : '↕';
+
+        dom.sortScreenBtn.className = tableSort.field === 'screen' ? activeCls : idleCls;
+        dom.sortScreenDir.textContent = tableSort.field === 'screen' ? arrow : '↕';
+
+        if (rows.length === 0) {
+          dom.tableBody.innerHTML =
+            '<tr><td colspan="10" class="py-10 text-center text-slate-400 text-xs">Nessuna nota trovata con i filtri selezionati.</td></tr>';
+          return;
+        }
+
+        dom.tableBody.innerHTML = rows.map(function (n) {
+          const eff = getEffectiveStatus(n);
+          const stCfg = STATUS_CONFIG[eff] || STATUS_CONFIG.normale;
+          const overdue = isDueOverdue(n);
+          const attCount = (n.attachments || []).length;
+
+          const statusOptions = STATUS_KEYS.map(function (k) {
+            return '<option value="' + k + '"' + (eff === k ? ' selected' : '') + '>' + STATUS_CONFIG[k].label + '</option>';
+          }).join('');
+
+          const tagsHtml = (n.tags && n.tags.length > 0)
+            ? n.tags.map(function (t) {
+                return '<span class="inline-block mr-1 mb-0.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">#' + escapeHtml(t) + '</span>';
+              }).join('')
+            : '<span class="text-slate-300">—</span>';
+
+          const dueCell = overdue
+            ? '<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-red-600 text-white font-bold text-[11px]">SCADUTO • ' + formatDateIT(n.dueDate) + '</span>'
+            : '<span class="text-slate-600 font-medium">' + formatDateIT(n.dueDate) + '</span>';
+
+          const completedCell = (eff === 'completato' && n.completedAt)
+            ? '<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-[11px]">✓ ' + formatDateIT(n.completedAt) + '</span>'
+            : '<span class="text-slate-300">—</span>';
+
+          return (
+            '<tr data-table-row="' + n.id + '" class="hover:bg-slate-50 transition ' + (n.archived ? 'bg-slate-100/60 opacity-70' : '') + ' ' + (highlightedNoteId === n.id ? 'bg-blue-50/70' : '') + '">' +
+              '<td class="py-2.5 px-3 whitespace-nowrap">' +
+                '<select data-action="table-status-select" data-note-id="' + n.id + '" class="px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ' + stCfg.pillClass + '">' +
+                  statusOptions +
+                '</select>' +
+              '</td>' +
+              '<td class="py-2.5 px-3 whitespace-nowrap">' +
+                '<span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold text-[11px]">' +
+                  escapeHtml(getScreenName(n.screenId)) +
+                '</span>' +
+              '</td>' +
+              '<td class="py-2.5 px-3 max-w-xs">' +
+                '<div class="font-bold text-slate-800 truncate ' + (eff === 'annullato' ? 'line-through text-slate-400' : '') + '">' +
+                  escapeHtml(getNoteTitle(n)) +
+                '</div>' +
+                (n.text ? '<div class="text-[11px] text-slate-500 truncate">' + escapeHtml(n.text) + '</div>' : '') +
+              '</td>' +
+              '<td class="py-2.5 px-3 whitespace-nowrap">' +
+                '<span class="px-1.5 py-0.5 rounded bg-slate-100 font-mono font-bold text-[11px] text-slate-700">' + escapeHtml(n.author || '—') + '</span>' +
+              '</td>' +
+              '<td class="py-2.5 px-3">' + tagsHtml + '</td>' +
+              '<td class="py-2.5 px-3 whitespace-nowrap text-slate-600">' + formatDateIT(n.createdAt) + '</td>' +
+              '<td class="py-2.5 px-3 whitespace-nowrap">' + dueCell + '</td>' +
+              '<td class="py-2.5 px-3 whitespace-nowrap">' + completedCell + '</td>' +
+              '<td class="py-2.5 px-3 whitespace-nowrap">' +
+                '<button type="button" data-action="open-attachments" data-note-id="' + n.id + '" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px] cursor-pointer">' +
+                  '📎 ' + attCount +
+                '</button>' +
+              '</td>' +
+              '<td class="py-2.5 px-3 whitespace-nowrap text-right">' +
+                '<button type="button" data-action="go-to-board-note" data-note-id="' + n.id + '" title="Mostra sulla lavagna" class="p-1.5 rounded-lg hover:bg-indigo-100 text-indigo-700 font-bold cursor-pointer">↗</button>' +
+                '<button type="button" data-action="toggle-archive" data-note-id="' + n.id + '" title="Archivia/Ripristina" class="p-1.5 rounded-lg hover:bg-slate-200 cursor-pointer">' +
+                  (n.archived ? '📤' : '📥') +
+                '</button>' +
+                '<button type="button" data-action="delete-note" data-note-id="' + n.id + '" title="Elimina" class="p-1.5 rounded-lg hover:bg-rose-100 text-rose-600 font-bold cursor-pointer">✕</button>' +
+              '</td>' +
+            '</tr>'
+          );
+        }).join('');
+      }
+
+      function renderAll() {
+        refreshTagOptions();
+        renderScreens();
+        renderSidebarNotes();
+        renderBoard();
+        renderTable();
+      }
+
+      function switchToBoardAndFocus(noteId) {
+        const note = state.notes.find(function (n) { return n.id === noteId; });
+        if (!note) return;
+        if (state.activeScreenId !== ALL_SCREENS_ID && state.activeScreenId !== note.screenId) {
+          state.activeScreenId = note.screenId;
+        }
+        currentView = 'board';
+        dom.board.classList.remove('hidden');
+        dom.tableView.classList.add('hidden');
+        dom.tableView.classList.remove('flex');
+        dom.viewBoardBtn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-white text-slate-900 shadow-2xs';
+        dom.viewTableBtn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-600 hover:text-slate-900';
+
+        highestZ += 1;
+        note.zIndex = highestZ;
+        highlightedNoteId = noteId;
+        renderAll();
+        setTimeout(function () {
+          highlightedNoteId = null;
+        }, 1000);
+      }
+
+      // Modale Allegati
+      function openAttachmentModal(noteId) {
+        const note = state.notes.find(function (n) { return n.id === noteId; });
+        if (!note) return;
+        activeAttachmentModalNoteId = noteId;
+        dom.attModalTitle.textContent = 'Allegati: ' + getNoteTitle(note);
+        renderAttachmentModalList();
+        dom.attachmentModal.classList.remove('hidden');
+        dom.attachmentModal.classList.add('flex');
+      }
+
+      function renderAttachmentModalList() {
+        const note = state.notes.find(function (n) { return n.id === activeAttachmentModalNoteId; });
+        if (!note) return;
+        const list = note.attachments || [];
+        if (list.length === 0) {
+          dom.attModalList.innerHTML =
+            '<div class="text-center py-8 text-xs text-slate-400">Nessun file allegato a questo post-it.</div>';
+          return;
+        }
+        dom.attModalList.innerHTML = list.map(function (att, idx) {
+          const isImage = (att.type || '').startsWith('image/');
+          const sizeKb = Math.max(1, Math.round((att.size || 0) / 1024));
+          return (
+            '<div class="bg-white p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-3">' +
+              '<div class="flex items-center gap-3 min-w-0">' +
+                (isImage
+                  ? '<img src="' + att.dataUrl + '" alt="" class="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0" />'
+                  : '<div class="w-11 h-11 rounded-lg bg-slate-100 flex items-center justify-center text-lg shrink-0">📄</div>') +
+                '<div class="min-w-0">' +
+                  '<div class="text-xs font-bold text-slate-800 truncate">' + escapeHtml(att.name) + '</div>' +
+                  '<div class="text-[10px] text-slate-500">' + sizeKb + ' KB</div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="flex items-center gap-1.5 shrink-0">' +
+                '<a href="' + att.dataUrl + '" download="' + escapeHtml(att.name) + '" class="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold">Scarica</a>' +
+                '<button type="button" data-action="remove-attachment" data-att-index="' + idx + '" class="px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold cursor-pointer">✕</button>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join('');
+      }
+
+      // Drag & Drop fluido sui Post-It (mouse + touch)
+      let dragSession = null;
+
+      function startDrag(noteId, clientX, clientY, cardEl) {
+        const note = state.notes.find(function (n) { return n.id === noteId; });
+        if (!note) return;
+        highestZ += 1;
+        note.zIndex = highestZ;
+        cardEl.style.zIndex = String(highestZ);
+        cardEl.classList.add('dragging');
+        dragSession = {
+          note: note,
+          cardEl: cardEl,
+          startX: clientX,
+          startY: clientY,
+          origX: note.x,
+          origY: note.y,
+          moved: false
+        };
+      }
+
+      function moveDrag(clientX, clientY) {
+        if (!dragSession) return;
+        const dx = clientX - dragSession.startX;
+        const dy = clientY - dragSession.startY;
+        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragSession.moved = true;
+        const rect = dom.board.getBoundingClientRect();
+        const maxX = Math.max(20, rect.width - dragSession.cardEl.offsetWidth - 8);
+        const maxY = Math.max(20, rect.height - dragSession.cardEl.offsetHeight - 8);
+        const nextX = Math.max(8, Math.min(maxX, dragSession.origX + dx));
+        const nextY = Math.max(8, Math.min(maxY, dragSession.origY + dy));
+        dragSession.note.x = Math.round(nextX);
+        dragSession.note.y = Math.round(nextY);
+        dragSession.cardEl.style.left = dragSession.note.x + 'px';
+        dragSession.cardEl.style.top = dragSession.note.y + 'px';
+      }
+
+      function endDrag() {
+        if (!dragSession) return;
+        dragSession.cardEl.classList.remove('dragging');
+        if (dragSession.moved) {
+          markUnsaved();
+        }
+        dragSession = null;
+      }
+
+      dom.notesLayer.addEventListener('mousedown', function (e) {
+        const handle = e.target.closest('[data-drag-handle]');
+        if (!handle || e.target.closest('button')) return;
+        const cardEl = handle.closest('[data-note-card]');
+        if (cardEl) startDrag(handle.getAttribute('data-drag-handle'), e.clientX, e.clientY, cardEl);
+      });
+
+      dom.notesLayer.addEventListener('touchstart', function (e) {
+        const handle = e.target.closest('[data-drag-handle]');
+        if (!handle || e.target.closest('button') || !e.touches[0]) return;
+        const cardEl = handle.closest('[data-note-card]');
+        if (cardEl) startDrag(handle.getAttribute('data-drag-handle'), e.touches[0].clientX, e.touches[0].clientY, cardEl);
+      }, { passive: true });
+
+      window.addEventListener('mousemove', function (e) {
+        if (dragSession) moveDrag(e.clientX, e.clientY);
+      });
+
+      window.addEventListener('touchmove', function (e) {
+        if (dragSession && e.touches[0]) moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+
+      window.addEventListener('mouseup', endDrag);
+      window.addEventListener('touchend', endDrag);
+
+      // Event Delegation su Lavagna
+      dom.notesLayer.addEventListener('click', function (e) {
+        const card = e.target.closest('[data-note-card]');
+        if (card) {
+          const id = card.getAttribute('data-note-card');
+          const n = state.notes.find(function (item) { return item.id === id; });
+          if (n && (n.zIndex || 10) < highestZ) {
+            highestZ += 1;
+            n.zIndex = highestZ;
+            card.style.zIndex = String(highestZ);
+          }
+        }
+
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const action = btn.getAttribute('data-action');
+        const noteId = btn.getAttribute('data-note-id');
+
+        if (action === 'cycle-status') {
+          cycleNoteStatus(noteId);
+        } else if (action === 'set-color') {
+          const note = state.notes.find(function (n) { return n.id === noteId; });
+          if (note) {
+            note.color = btn.getAttribute('data-color');
+            markUnsaved();
+            renderAll();
+          }
+        } else if (action === 'remove-tag') {
+          const note = state.notes.find(function (n) { return n.id === noteId; });
+          const tag = btn.getAttribute('data-tag');
+          if (note) {
+            note.tags = (note.tags || []).filter(function (t) { return t !== tag; });
+            markUnsaved();
+            renderAll();
+          }
+        } else if (action === 'toggle-archive') {
+          const note = state.notes.find(function (n) { return n.id === noteId; });
+          if (note) {
+            note.archived = !note.archived;
+            markUnsaved();
+            renderAll();
+            showToast(note.archived ? 'Nota archiviata' : 'Nota ripristinata');
+          }
+        } else if (action === 'open-attachments') {
+          openAttachmentModal(noteId);
+        } else if (action === 'delete-note') {
+          openConfirm('Elimina post-it', 'Vuoi eliminare definitivamente questa nota?', function () {
+            state.notes = state.notes.filter(function (n) { return n.id !== noteId; });
+            markUnsaved();
+            renderAll();
+            showToast('Post-it eliminato');
+          });
+        }
+      });
+
+      dom.notesLayer.addEventListener('input', function (e) {
+        const field = e.target.getAttribute('data-field');
+        const noteId = e.target.getAttribute('data-note-id');
+        if (!field || !noteId) return;
+        const note = state.notes.find(function (n) { return n.id === noteId; });
+        if (!note) return;
+
+        if (field === 'subject') {
+          note.subject = e.target.value;
+          markUnsaved();
+          renderSidebarNotes();
+          renderTable();
+        } else if (field === 'text') {
+          note.text = e.target.value;
+          markUnsaved();
+          renderSidebarNotes();
+          renderTable();
+        } else if (field === 'author') {
+          note.author = e.target.value.toUpperCase();
+          e.target.value = note.author;
+          markUnsaved();
+          renderSidebarNotes();
+          renderTable();
+        }
+      });
+
+      dom.notesLayer.addEventListener('change', function (e) {
+        if (e.target.getAttribute('data-field') === 'dueDate') {
+          const noteId = e.target.getAttribute('data-note-id');
+          const note = state.notes.find(function (n) { return n.id === noteId; });
+          if (note) {
+            note.dueDate = e.target.value;
+            markUnsaved();
+            renderAll();
+          }
+        }
+      });
+
+      dom.notesLayer.addEventListener('keydown', function (e) {
+        if (e.target.getAttribute('data-action') === 'add-tag-input' && (e.key === 'Enter' || e.key === ',')) {
+          e.preventDefault();
+          const noteId = e.target.getAttribute('data-note-id');
+          const note = state.notes.find(function (n) { return n.id === noteId; });
+          const rawTag = e.target.value.replace(/^#+/, '').trim().toLowerCase().replace(/\s+/g, '-');
+          if (note && rawTag) {
+            note.tags = note.tags || [];
+            if (!note.tags.includes(rawTag)) {
+              note.tags.push(rawTag);
+              markUnsaved();
+              renderAll();
+            } else {
+              e.target.value = '';
+            }
+          }
+        }
+      });
+
+      dom.board.addEventListener('dblclick', function (e) {
+        if (e.target === dom.board || e.target === dom.notesLayer) {
+          const rect = dom.board.getBoundingClientRect();
+          createNote(e.clientX - rect.left - 130, e.clientY - rect.top - 40);
+        }
+      });
+
+      // Event Delegation Tabella
+      dom.tableBody.addEventListener('change', function (e) {
+        if (e.target.getAttribute('data-action') === 'table-status-select') {
+          setNoteStatus(e.target.getAttribute('data-note-id'), e.target.value);
+        }
+      });
+
+      dom.tableBody.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const action = btn.getAttribute('data-action');
+        const noteId = btn.getAttribute('data-note-id');
+        if (action === 'go-to-board-note') {
+          switchToBoardAndFocus(noteId);
+        } else if (action === 'open-attachments') {
+          openAttachmentModal(noteId);
+        } else if (action === 'toggle-archive') {
+          const note = state.notes.find(function (n) { return n.id === noteId; });
+          if (note) {
+            note.archived = !note.archived;
+            markUnsaved();
+            renderAll();
+            showToast(note.archived ? 'Nota archiviata' : 'Nota ripristinata');
+          }
+        } else if (action === 'delete-note') {
+          openConfirm('Elimina post-it', 'Vuoi eliminare definitivamente questa nota?', function () {
+            state.notes = state.notes.filter(function (n) { return n.id !== noteId; });
+            markUnsaved();
+            renderAll();
+            showToast('Post-it eliminato');
+          });
+        }
+      });
+
+      // Event Delegation Sidebar
+      dom.screensList.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const action = btn.getAttribute('data-action');
+        const scrId = btn.getAttribute('data-screen-id');
+
+        if (action === 'select-screen') {
+          state.activeScreenId = scrId;
+          renderAll();
+        } else if (action === 'rename-screen') {
+          e.stopPropagation();
+          const scr = state.screens.find(function (s) { return s.id === scrId; });
+          if (scr) {
+            renamingScreenId = scrId;
+            dom.renameScreenInput.value = scr.name;
+            dom.renameModal.classList.remove('hidden');
+            dom.renameModal.classList.add('flex');
+            dom.renameScreenInput.focus();
+          }
+        } else if (action === 'delete-screen') {
+          e.stopPropagation();
+          if (state.screens.length <= 1) return;
+          openConfirm('Elimina schermata', 'Eliminando questa schermata verranno rimossi anche tutti i suoi post-it. Continuare?', function () {
+            state.screens = state.screens.filter(function (s) { return s.id !== scrId; });
+            state.notes = state.notes.filter(function (n) { return n.screenId !== scrId; });
+            if (state.activeScreenId === scrId) {
+              state.activeScreenId = ALL_SCREENS_ID;
+            }
+            markUnsaved();
+            renderAll();
+            showToast('Schermata eliminata');
+          });
+        }
+      });
+
+      dom.sidebarNotesList.addEventListener('click', function (e) {
+        const item = e.target.closest('[data-action="focus-note"]');
+        if (!item) return;
+        switchToBoardAndFocus(item.getAttribute('data-note-id'));
+      });
+
+      // Controlli Header & Toolbar
+      dom.toggleSidebarBtn.addEventListener('click', function () {
+        dom.leftSidebar.classList.toggle('hidden');
+      });
+
+      dom.viewBoardBtn.addEventListener('click', function () {
+        currentView = 'board';
+        dom.board.classList.remove('hidden');
+        dom.tableView.classList.add('hidden');
+        dom.tableView.classList.remove('flex');
+        dom.viewBoardBtn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-white text-slate-900 shadow-2xs';
+        dom.viewTableBtn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-600 hover:text-slate-900';
+      });
+
+      dom.viewTableBtn.addEventListener('click', function () {
+        currentView = 'table';
+        dom.board.classList.add('hidden');
+        dom.tableView.classList.remove('hidden');
+        dom.tableView.classList.add('flex');
+        dom.viewTableBtn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-white text-slate-900 shadow-2xs';
+        dom.viewBoardBtn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-600 hover:text-slate-900';
+        renderTable();
+      });
+
+      dom.saveDefaultAuthorBtn.addEventListener('click', function () {
+        const val = dom.defaultAuthorInput.value.trim().toUpperCase().slice(0, 6);
+        if (!val) {
+          showToast('Inserisci una sigla autore valida');
+          return;
+        }
+        defaultAuthor = val;
+        dom.defaultAuthorInput.value = defaultAuthor;
+        localStorage.setItem(AUTHOR_STORAGE_KEY, defaultAuthor);
+        showToast('Sigla autore predefinita salvata: ' + defaultAuthor);
+      });
+
+      dom.explicitSaveBtn.addEventListener('click', function () {
+        saveAllChannels({ silent: false });
+      });
+
+      window.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+          e.preventDefault();
+          saveAllChannels({ silent: false });
+        }
+      });
+
+      // Modale Impostazioni & Sync (Pacchetto 3)
+      function openSettingsModal() {
+        dom.cfgAutosaveEnabled.checked = Boolean(syncSettings.autosaveEnabled);
+        dom.cfgAutosaveSeconds.value = Math.max(3, Number(syncSettings.autosaveSeconds) || 15);
+        dom.cfgSyncUrl.value = syncSettings.syncUrl || '';
+        dom.cfgSyncAuth.value = syncSettings.syncAuthHeader || '';
+        dom.cfgSyncAutoPush.checked = Boolean(syncSettings.syncAutoPush);
+        updatePersistenceBadge();
+        dom.settingsModal.classList.remove('hidden');
+        dom.settingsModal.classList.add('flex');
+      }
+
+      dom.openSettingsBtn.addEventListener('click', openSettingsModal);
+      dom.autosavePillBtn.addEventListener('click', openSettingsModal);
+
+      dom.closeSettingsBtn.addEventListener('click', function () {
+        dom.settingsModal.classList.add('hidden');
+        dom.settingsModal.classList.remove('flex');
+      });
+
+      dom.settingsModal.addEventListener('click', function (e) {
+        const presetBtn = e.target.closest('[data-preset-sec]');
+        if (presetBtn) {
+          dom.cfgAutosaveSeconds.value = presetBtn.getAttribute('data-preset-sec');
+        }
+      });
+
+      dom.saveSettingsBtn.addEventListener('click', function () {
+        syncSettings.autosaveEnabled = dom.cfgAutosaveEnabled.checked;
+        syncSettings.autosaveSeconds = Math.max(3, Math.min(3600, Number(dom.cfgAutosaveSeconds.value) || 15));
+        syncSettings.syncUrl = dom.cfgSyncUrl.value.trim();
+        syncSettings.syncAuthHeader = dom.cfgSyncAuth.value.trim();
+        syncSettings.syncAutoPush = dom.cfgSyncAutoPush.checked;
+        saveSyncSettings();
+        autosaveCountdown = syncSettings.autosaveSeconds;
+        updateAutosaveUI();
+        updatePersistenceBadge();
+        dom.settingsModal.classList.add('hidden');
+        dom.settingsModal.classList.remove('flex');
+        showToast('Impostazioni salvate');
+      });
+
+      // File System Access API: collega/crea file JSON locale
+      dom.linkLocalJsonBtn.addEventListener('click', async function () {
+        if (typeof window.showSaveFilePicker !== 'function') {
+          // Fallback download standard
+          dom.exportJsonBtn.click();
+          return;
+        }
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: DEFAULT_JSON_FILENAME,
+            types: [{
+              description: 'File JSON Lavagna Post-It',
+              accept: { 'application/json': ['.json'] }
+            }]
+          });
+          localJsonFileHandle = handle;
+          updatePersistenceBadge();
+          await saveAllChannels({ silent: true, skipRemotePush: true });
+          showToast('File "' + handle.name + '" collegato e sincronizzato!');
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            showToast('Impossibile collegare il file: ' + err.message);
+          }
+        }
+      });
+
+      dom.openLocalJsonBtn.addEventListener('click', async function () {
+        if (typeof window.showOpenFilePicker !== 'function') {
+          dom.importJsonInput.click();
+          return;
+        }
+        try {
+          const handles = await window.showOpenFilePicker({
+            multiple: false,
+            types: [{
+              description: 'File JSON Lavagna Post-It',
+              accept: { 'application/json': ['.json'] }
+            }]
+          });
+          const handle = handles[0];
+          if (!handle) return;
+          const file = await handle.getFile();
+          const text = await file.text();
+          const imported = JSON.parse(text);
+          if (imported && Array.isArray(imported.screens) && Array.isArray(imported.notes)) {
+            localJsonFileHandle = handle;
+            state.screens = imported.screens;
+            state.notes = imported.notes;
+            state.activeScreenId = imported.activeScreenId || ALL_SCREENS_ID;
+            normalizeStateData();
+            updatePersistenceBadge();
+            await saveAllChannels({ silent: true, skipRemotePush: true });
+            renderAll();
+            showToast('Caricato e collegato "' + handle.name + '"');
+          } else {
+            showToast('Struttura JSON non valida');
+          }
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            showToast('Errore apertura file JSON');
+          }
+        }
+      });
+
+      dom.exportJsonBtn.addEventListener('click', function () {
+        const blob = new Blob([JSON.stringify(buildExportPayload(), null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = DEFAULT_JSON_FILENAME;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('File ' + DEFAULT_JSON_FILENAME + ' scaricato');
+      });
+
+      dom.importJsonBtn.addEventListener('click', function () {
+        dom.importJsonInput.click();
+      });
+
+      dom.importJsonInput.addEventListener('change', function (e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async function () {
+          try {
+            const imported = JSON.parse(reader.result);
+            if (imported && Array.isArray(imported.screens) && Array.isArray(imported.notes)) {
+              state.screens = imported.screens;
+              state.notes = imported.notes;
+              state.activeScreenId = imported.activeScreenId || ALL_SCREENS_ID;
+              normalizeStateData();
+              await saveAllChannels({ silent: false, skipRemotePush: true });
+              renderAll();
+            } else {
+              showToast('File JSON non valido');
+            }
+          } catch (err) {
+            showToast('Errore lettura file JSON');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+
+      dom.syncPushNowBtn.addEventListener('click', function () {
+        syncSettings.syncUrl = dom.cfgSyncUrl.value.trim();
+        syncSettings.syncAuthHeader = dom.cfgSyncAuth.value.trim();
+        pushToRemoteUrl(false);
+      });
+
+      dom.syncPullNowBtn.addEventListener('click', function () {
+        syncSettings.syncUrl = dom.cfgSyncUrl.value.trim();
+        syncSettings.syncAuthHeader = dom.cfgSyncAuth.value.trim();
+        pullFromRemoteUrl();
+      });
+
+      // Scarica App HTML completa
+      dom.downloadAppBtn.addEventListener('click', function () {
+        const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'lavagna-postit-pro-v2.6.0.html';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('Download di lavagna-postit-pro-v2.6.0.html avviato');
+      });
+
+      dom.addNoteBtn.addEventListener('click', function () {
+        createNote();
+      });
+
+      // Fullscreen API
+      dom.fullscreenBtn.addEventListener('click', function () {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(function () {
+            showToast('Schermo intero non consentito dal browser');
+          });
+        } else {
+          document.exitFullscreen();
+        }
+      });
+
+      document.addEventListener('fullscreenchange', function () {
+        const isFs = Boolean(document.fullscreenElement);
+        dom.fullscreenIconEnter.classList.toggle('hidden', isFs);
+        dom.fullscreenIconExit.classList.toggle('hidden', !isFs);
+        if (dom.fullscreenLabel) {
+          dom.fullscreenLabel.textContent = isFs ? 'Esci schermo intero' : 'Tutto schermo';
+        }
+      });
+
+      // Gestione Schermate
+      dom.newScreenBtn.addEventListener('click', function () {
+        dom.newScreenForm.classList.remove('hidden');
+        dom.newScreenInput.value = '';
+        dom.newScreenInput.focus();
+      });
+
+      dom.cancelNewScreenBtn.addEventListener('click', function () {
+        dom.newScreenForm.classList.add('hidden');
+      });
+
+      dom.newScreenForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const name = dom.newScreenInput.value.trim();
+        if (!name) return;
+        const id = uid('scr');
+        state.screens.push({ id: id, name: name });
+        state.activeScreenId = id;
+        dom.newScreenForm.classList.add('hidden');
+        markUnsaved();
+        renderAll();
+        showToast('Schermata "' + name + '" creata');
+      });
+
+      dom.cancelRenameBtn.addEventListener('click', function () {
+        dom.renameModal.classList.add('hidden');
+        dom.renameModal.classList.remove('flex');
+      });
+
+      dom.renameScreenForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const name = dom.renameScreenInput.value.trim();
+        const scr = state.screens.find(function (s) { return s.id === renamingScreenId; });
+        if (scr && name) {
+          scr.name = name;
+          markUnsaved();
+          renderAll();
+        }
+        dom.renameModal.classList.add('hidden');
+        dom.renameModal.classList.remove('flex');
+      });
+
+      // Checkbox archiviate + Filtri
+      dom.showArchivedCheckbox.addEventListener('change', function () {
+        showArchived = dom.showArchivedCheckbox.checked;
+        renderAll();
+      });
+
+      [dom.sidebarSearchInput, dom.sidebarTagFilter, dom.sidebarStatusFilter].forEach(function (el) {
+        el.addEventListener('input', renderSidebarNotes);
+        el.addEventListener('change', renderSidebarNotes);
+      });
+
+      [dom.tableSearchInput, dom.tableTagFilter, dom.tableStatusFilter].forEach(function (el) {
+        el.addEventListener('input', renderTable);
+        el.addEventListener('change', renderTable);
+      });
+
+      // Ordinamento tabella
+      function toggleSort(field) {
+        if (tableSort.field === field) {
+          tableSort.dir = tableSort.dir === 'asc' ? 'desc' : 'asc';
+        } else {
+          tableSort.field = field;
+          tableSort.dir = 'desc';
+        }
+        renderTable();
+      }
+
+      dom.sortCreatedBtn.addEventListener('click', function () { toggleSort('createdAt'); });
+      dom.thSortCreated.addEventListener('click', function () { toggleSort('createdAt'); });
+      dom.sortDueBtn.addEventListener('click', function () { toggleSort('dueDate'); });
+      dom.thSortDue.addEventListener('click', function () { toggleSort('dueDate'); });
+      dom.sortCompletedBtn.addEventListener('click', function () { toggleSort('completedAt'); });
+      dom.thSortCompleted.addEventListener('click', function () { toggleSort('completedAt'); });
+      dom.sortStatusBtn.addEventListener('click', function () { toggleSort('status'); });
+      dom.thSortStatus.addEventListener('click', function () { toggleSort('status'); });
+      dom.sortScreenBtn.addEventListener('click', function () { toggleSort('screen'); });
+      dom.thSortScreen.addEventListener('click', function () { toggleSort('screen'); });
+
+      // Allegati
+      dom.attModalAddBtn.addEventListener('click', function () {
+        pendingAttachmentNoteId = activeAttachmentModalNoteId;
+        dom.noteAttachmentInput.click();
+      });
+
+      dom.closeAttModalBtn.addEventListener('click', function () {
+        dom.attachmentModal.classList.add('hidden');
+        dom.attachmentModal.classList.remove('flex');
+        activeAttachmentModalNoteId = null;
+      });
+
+      dom.noteAttachmentInput.addEventListener('change', function (e) {
+        const files = Array.from(e.target.files || []);
+        const note = state.notes.find(function (n) { return n.id === pendingAttachmentNoteId; });
+        if (!note || files.length === 0) return;
+
+        files.forEach(function (file) {
+          if (file.size > MAX_ATTACHMENT_BYTES) {
+            showToast('File "' + file.name + '" troppo grande (max 1.5 MB)');
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = function () {
+            note.attachments = note.attachments || [];
+            note.attachments.push({
+              name: file.name,
+              type: file.type,
+              size: file.size,
+              dataUrl: reader.result
+            });
+            markUnsaved();
+            renderAll();
+            if (activeAttachmentModalNoteId === note.id) {
+              renderAttachmentModalList();
+            }
+            showToast('Allegato aggiunto: ' + file.name);
+          };
+          reader.readAsDataURL(file);
+        });
+        e.target.value = '';
+      });
+
+      dom.attModalList.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-action="remove-attachment"]');
+        if (!btn) return;
+        const idx = Number(btn.getAttribute('data-att-index'));
+        const note = state.notes.find(function (n) { return n.id === activeAttachmentModalNoteId; });
+        if (note && Array.isArray(note.attachments)) {
+          note.attachments.splice(idx, 1);
+          markUnsaved();
+          renderAll();
+          renderAttachmentModalList();
+          showToast('Allegato rimosso');
+        }
+      });
+
+      // Modale conferma
+      dom.confirmCancelBtn.addEventListener('click', closeConfirm);
+      dom.confirmOkBtn.addEventListener('click', function () {
+        if (typeof pendingConfirmAction === 'function') {
+          pendingConfirmAction();
+        }
+        closeConfirm();
+      });
+
+      // Avviso uscita con modifiche non salvate
+      window.addEventListener('beforeunload', function (e) {
+        if (hasUnsavedChanges) {
+          e.preventDefault();
+          e.returnValue = '';
+        }
+      });
+
+      // Avvio
+      bootstrapApp();
+    })();
+  </script>
+</body>
+</html>
